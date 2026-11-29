@@ -726,10 +726,10 @@ func (p *interp) setLine(line string, isTrueStr bool) {
 	p.savedFieldSepRegex = p.fieldSepRegex
 }
 
-// Splits on FS as a regex, appending each field to fields and returning the
+// Splits on a regex, appending each field to fields and returning the
 // new slice (for efficiency).
-func (p *interp) splitOnFieldSepRegex(fields []string, line string) []string {
-	indices := p.savedFieldSepRegex.FindAllStringIndex(line, -1)
+func splitOnRegex(fields []string, line string, re *regexp.Regexp) []string {
+	indices := re.FindAllStringIndex(line, -1)
 	prevIndex := 0
 	for _, match := range indices {
 		start, end := match[0], match[1]
@@ -779,7 +779,7 @@ func (p *interp) ensureFields() {
 		p.fields = strings.Split(p.line, p.savedFieldSep)
 	default:
 		// Split on FS as a regex
-		p.fields = p.splitOnFieldSepRegex(p.fields[:0], p.line)
+		p.fields = splitOnRegex(p.fields[:0], p.line, p.savedFieldSepRegex)
 	}
 
 	// Special case for when RS=="" and FS is single character,

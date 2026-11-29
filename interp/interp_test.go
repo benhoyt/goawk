@@ -694,6 +694,10 @@ function f() {
 	{`BEGIN { n = split("ab c d ", a); for (i=1; i<=n; i++) print a[i] }`, "", "ab\nc\nd\n", "", ""},
 	{`BEGIN { n = split("ab,c,d,", a, ","); for (i=1; i<=n; i++) print a[i] }`, "", "ab\nc\nd\n\n", "", ""},
 	{`BEGIN { n = split("ab,c.d,", a, /[,.]/); for (i=1; i<=n; i++) print a[i] }`, "", "ab\nc\nd\n\n", "", ""},
+	{`BEGIN { print split("abc", a, /[0-9]*/), a[1] }`, "", "1 abc\n", "", ""},
+	{`BEGIN { FS = ",*"; print split("ab,,,cd", a), a[1], a[2] }`, "", "2 ab cd\n", "", ""},
+	{`BEGIN { print split(",ab,,,cd,", a, /,*/), "[" a[1] "]", a[2], a[3], "[" a[4] "]" }`, "", "4 [] ab cd []\n", "", ""},
+	{`BEGIN { print split("abc", a, //), a[1], a[2], a[3] }`, "", "3 a b c\n", "", ""},
 	// Skip these next two on gawk as older gawk had a bug with /./
 	{`BEGIN { n = split("aaa", a, /./); print n; for (i=1; i<=n; i++) print a[i] }  # !gawk`, "", "4\n\n\n\n\n", "", ""},
 	{`{ n = split($0, a, /./); for (i=1; i<=n; i++) { print i, a[i] } }  # !gawk`, "a.a.a\n", "1 \n2 \n3 \n4 \n5 \n6 \n", "", ""},
