@@ -277,14 +277,14 @@ func (p *interp) split(s string, scope resolver.Scope, index int, sep string, se
 		parts = strings.Fields(s)
 	case s == "":
 		// Leave parts 0 length on empty string
-	case !sepIsRegex && utf8.RuneCountInString(sep) <= 1:
+	case sep == "" || (!sepIsRegex && utf8.RuneCountInString(sep) == 1):
 		parts = strings.Split(s, sep)
 	default:
 		re, err := p.compileRegex(sep)
 		if err != nil {
 			return 0, err
 		}
-		parts = re.Split(s, -1)
+		parts = splitOnRegex(nil, s, re)
 	}
 	array := make(map[string]value, len(parts))
 	for i, part := range parts {
