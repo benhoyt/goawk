@@ -656,6 +656,8 @@ function f() {
 		"", "nan\n", "", ""},
 	{`BEGIN { print sqrt(0), sqrt(2), sqrt(4) }`, "", "0 1.41421 2\n", "", ""},
 	{`BEGIN { print int(3.5), int("1.9"), int(4), int(-3.6), int("x"), int("") }`, "", "3 1 4 -3 0 0\n", "", ""},
+	{`BEGIN { x = 1e30; print int(x) == x, int(-x) == -x, int(2^70) == 2^70, int(-0.5) }`, "", "1 1 1 0\n", "", ""},
+	{`BEGIN { print int("inf"), int("-inf"), int("nan") }  # !awk !gawk - nan/inf parsing differs`, "", "inf -inf nan\n", "", ""},
 	{`BEGIN { print match("food", "foo"), RSTART, RLENGTH }`, "", "1 1 3\n", "", ""},
 	{`BEGIN { print match("x food y", "fo"), RSTART, RLENGTH }`, "", "3 3 2\n", "", ""},
 	{`BEGIN { print match("x food y", "fox"), RSTART, RLENGTH }`, "", "0 0 -1\n", "", ""},
