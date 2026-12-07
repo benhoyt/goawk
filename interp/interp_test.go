@@ -131,6 +131,10 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { inf = 2^1024; printf "%E %G %A %+f|% f|%06f|", inf, -inf, inf, inf, inf, -inf }  # !gawk`, "", "INF -INF INF +inf| inf|  -inf|", "", ""},
 	{`BEGIN { x = sprintf("%f", 2^1024); print x, length(x) }  # !gawk`, "", "inf 3\n", "", ""},
 	{`BEGIN { nan = log(-1); printf "%f %e %g %E %G|%5f|", nan, nan, nan, nan, nan, nan }  # !awk !gawk !posix - sign of NaN varies`, "", "nan nan nan NAN NAN|  nan|", "", ""},
+	{`BEGIN { inf = 2^1024; printf "%d %i %u %x %X %o %d|%5d|%-5d|%+d|", inf, inf, inf, inf, inf, inf, -inf, inf, inf, inf }  # !gawk`, "",
+		"inf inf inf inf INF inf -inf|  inf|inf  |+inf|", "", ""},
+	{`BEGIN { nan = log(-1); printf "%d %u %X|%5d|", nan, nan, nan, nan }  # !awk !gawk !posix - sign of NaN varies`, "",
+		"nan nan NAN|  nan|", "", ""},
 
 	// if and loop statements
 	{`BEGIN { if (1) print "t"; }`, "", "t\n", "", ""},
