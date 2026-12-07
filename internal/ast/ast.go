@@ -298,7 +298,7 @@ func FormatIntegral(n float64) (string, bool) {
 	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
 		return "", false
 	}
-	if n >= math.MinInt64 && n < 9223372036854775808.0 {
+	if n >= math.MinInt64 && n < 1<<63 { // not MaxInt64: as a float64 it rounds up to 1<<63
 		return strconv.FormatInt(int64(n), 10), true
 	}
 	return strconv.FormatFloat(n, 'f', 0, 64), true
