@@ -1002,7 +1002,9 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		p.replaceTop(num(float64(awkIndex)))
 
 	case compiler.BuiltinInt:
-		p.replaceTop(num(float64(int64(p.peekTop().num()))))
+		// Truncate in floating point: converting to int64 would saturate for
+		// values outside the int64 range (and for inf/nan).
+		p.replaceTop(num(math.Trunc(p.peekTop().num())))
 
 	case compiler.BuiltinLength:
 		var length int
