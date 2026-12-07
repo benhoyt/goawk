@@ -49,7 +49,7 @@ import (
 )
 
 const (
-	version    = "v1.31.0"
+	version    = "v1.32.0"
 	copyright  = "GoAWK " + version + " - Copyright (c) 2022 Ben Hoyt"
 	shortUsage = "usage: goawk [-F fs] [-v var=value] [-f progfile | 'prog'] [file ...]"
 	longUsage  = `Standard AWK arguments:
@@ -59,7 +59,7 @@ const (
   -v var=value      variable assignment (multiple allowed)
 
 Additional GoAWK features:
-  -c                use Unicode chars for index, length, match, substr, and %c
+  -c                Unicode chars for index/length/match positions/substr/%c/%s
   -E progfile       load program, treat as last option, disable var=value args
   -H                parse header row and enable @"field" in CSV input mode
   -h, --help        show this help message
