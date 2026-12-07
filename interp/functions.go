@@ -552,22 +552,21 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 			} else {
 				v = byteString(str)
 			}
-		case 'd':
+		case 'd', 'u':
 			n := a.num()
-			if b := bigIntArg(n); b != nil {
-				v = b
-			} else {
+			switch {
+			case (n < math.MinInt64 || n >= 1<<63) && !math.IsInf(n, 0):
+				// Go's float to integer conversion is implementation-defined
+				// outside the int64 range, so print such values exactly, as
+				// gawk does.
+				v, _ = big.NewFloat(n).Int(nil)
+			case t == 'd':
 				v = int64(n)
+			default: // 'u'
+				v = uint64(int64(n))
 			}
 		case 'f':
 			v = a.num()
-		case 'u':
-			n := a.num()
-			if b := bigIntArg(n); b != nil {
-				v = b
-			} else {
-				v = uint64(int64(n))
-			}
 		case 'c':
 			var c []byte
 			n, isStr := a.isTrueStr()
@@ -595,17 +594,6 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 		converted = append(converted, v)
 	}
 	return fmt.Sprintf(format, converted...), nil
-}
-
-// bigIntArg returns n as a big.Int if it's a finite value outside the int64
-// range (where Go's float-to-int conversion is implementation-defined), so
-// it's printed exactly, as gawk does. Otherwise it returns nil.
-func bigIntArg(n float64) *big.Int {
-	if (n >= math.MinInt64 && n < 1<<63) || math.IsNaN(n) || math.IsInf(n, 0) {
-		return nil
-	}
-	i, _ := big.NewFloat(n).Int(nil)
-	return i
 }
 
 func substrChars(s string, pos int) string {
