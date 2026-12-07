@@ -531,6 +531,37 @@ func (s byteString) Format(f fmt.State, verb rune) {
 	}
 }
 
+// nonFinite formats an infinity or NaN like C's printf does for a
+// floating-point conversion: "inf", "-inf" or "nan", or "INF" and "NAN" for
+// the upper-case verbs, padded with spaces to the width. Go's fmt gives "+Inf",
+// "-Inf" and "NaN" instead. It's also used for the integer conversions, which
+// can't represent such values, so they print the same way (as gawk does).
+type nonFinite float64
+
+func (n nonFinite) Format(f fmt.State, verb rune) {
+	str := "inf"
+	if math.IsNaN(float64(n)) {
+		str = "nan"
+	}
+	if verb == 'E' || verb == 'G' || verb == 'X' {
+		str = strings.ToUpper(str)
+	}
+	switch {
+	case math.Signbit(float64(n)):
+		str = "-" + str
+	case f.Flag('+'):
+		str = "+" + str
+	case f.Flag(' '):
+		str = " " + str
+	}
+	// C pads an infinity or NaN with spaces, even with the '0' flag.
+	width, _ := f.Width()
+	if f.Flag('-') {
+		width = -width
+	}
+	fmt.Fprintf(f, "%*s", width, str)
+}
+
 // Guts of sprintf() function (also used by "printf" statement)
 func (p *interp) sprintf(format string, args []value) (string, error) {
 	format, types, err := p.parseFmtTypes(format)
@@ -555,7 +586,9 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 		case 'd', 'u':
 			n := a.num()
 			switch {
-			case (n < math.MinInt64 || n >= 1<<63) && !math.IsInf(n, 0):
+			case math.IsInf(n, 0) || math.IsNaN(n):
+				v = nonFinite(n)
+			case n < math.MinInt64 || n >= 1<<63:
 				// Go's float to integer conversion is implementation-defined
 				// outside the int64 range, so print such values exactly, as
 				// gawk does.
@@ -566,7 +599,12 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 				v = uint64(int64(n))
 			}
 		case 'f':
-			v = a.num()
+			n := a.num()
+			if math.IsInf(n, 0) || math.IsNaN(n) {
+				v = nonFinite(n)
+			} else {
+				v = n
+			}
 		case 'c':
 			var c []byte
 			n, isStr := a.isTrueStr()

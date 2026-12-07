@@ -126,6 +126,15 @@ NR==3, NR==5 { print NR }
 	// Note that Go's fmt %a/%A always has a two-digit exponent with a leading zero, but who cares -- it's rarely used.
 	// Also, the output is normalised differently on Gawk under Windows as 0x9.a51eb851eb85p+7, so skip there.
 	{`BEGIN { printf "%a %A\n", 1234.56, 1234.56 }  # !windows-gawk`, "", "0x1.34a3d70a3d70ap+10 0X1.34A3D70A3D70AP+10\n", "", ""},
+	// Infinity and NaN are formatted like C's printf ("inf", "nan"), not like Go's fmt ("+Inf", "NaN").
+	{`BEGIN { inf = 2^1024; printf "%f %e %g %.2f %a|%6f|%-6f|", inf, inf, inf, -inf, inf, inf, inf }  # !gawk - newer Gawk prints "+inf"`, "", "inf inf inf -inf inf|   inf|inf   |", "", ""},
+	{`BEGIN { inf = 2^1024; printf "%E %G %A %+f|% f|%06f|", inf, -inf, inf, inf, inf, -inf }  # !gawk`, "", "INF -INF INF +inf| inf|  -inf|", "", ""},
+	{`BEGIN { x = sprintf("%f", 2^1024); print x, length(x) }  # !gawk`, "", "inf 3\n", "", ""},
+	{`BEGIN { nan = log(-1); printf "%f %e %g %E %G|%5f|", nan, nan, nan, nan, nan, nan }  # !awk !gawk !posix - sign of NaN varies`, "", "nan nan nan NAN NAN|  nan|", "", ""},
+	{`BEGIN { inf = 2^1024; printf "%d %i %u %x %X %o %d|%5d|%-5d|%+d|", inf, inf, inf, inf, inf, inf, -inf, inf, inf, inf }  # !gawk`, "",
+		"inf inf inf inf INF inf -inf|  inf|inf  |+inf|", "", ""},
+	{`BEGIN { nan = log(-1); printf "%d %u %X|%5d|", nan, nan, nan, nan }  # !awk !gawk !posix - sign of NaN varies`, "",
+		"nan nan NAN|  nan|", "", ""},
 
 	// if and loop statements
 	{`BEGIN { if (1) print "t"; }`, "", "t\n", "", ""},
