@@ -510,7 +510,10 @@ func (s byteString) Format(f fmt.State, verb rune) {
 	if prec, ok := f.Precision(); ok && prec < len(str) {
 		str = str[:prec]
 	}
-	width, _ := f.Width() // zero if no width was given
+	width, ok := f.Width()
+	if !ok {
+		width = 0 // older Go versions (such as 1.20) can return a stale width when none was given
+	}
 	if width <= len(str) {
 		io.WriteString(f, str)
 		return
@@ -555,7 +558,10 @@ func (n nonFinite) Format(f fmt.State, verb rune) {
 		str = " " + str
 	}
 	// C pads an infinity or NaN with spaces, even with the '0' flag.
-	width, _ := f.Width()
+	width, ok := f.Width()
+	if !ok {
+		width = 0 // older Go versions (such as 1.20) can return a stale width when none was given
+	}
 	if f.Flag('-') {
 		width = -width
 	}
