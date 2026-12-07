@@ -553,11 +553,21 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 				v = byteString(str)
 			}
 		case 'd':
-			v = intArg(a.num())
+			n := a.num()
+			if b := bigIntArg(n); b != nil {
+				v = b
+			} else {
+				v = int64(n)
+			}
 		case 'f':
 			v = a.num()
 		case 'u':
-			v = uintArg(a.num())
+			n := a.num()
+			if b := bigIntArg(n); b != nil {
+				v = b
+			} else {
+				v = uint64(int64(n))
+			}
 		case 'c':
 			var c []byte
 			n, isStr := a.isTrueStr()
@@ -587,32 +597,12 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 	return fmt.Sprintf(format, converted...), nil
 }
 
-// intArg returns n as a value for a %d or %i conversion. Go's float to
-// integer conversion is implementation-defined outside the int64 range, so a
-// finite value outside that range is printed exactly as a big.Int, as gawk
-// does.
-func intArg(n float64) any {
-	if n >= -(1<<63) && n < 1<<63 {
-		return int64(n)
-	}
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return int64(n)
-	}
-	i, _ := big.NewFloat(n).Int(nil)
-	return i
-}
-
-// uintArg returns n as a value for a %u, %o, %x or %X conversion. A negative
-// value in the int64 range keeps its two's complement form, as in C.
-func uintArg(n float64) any {
-	if n >= 0 && n < 1<<64 {
-		return uint64(n)
-	}
-	if n >= -(1<<63) && n < 0 {
-		return uint64(int64(n))
-	}
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return uint64(int64(n))
+// bigIntArg returns n as a big.Int if it's a finite value outside the int64
+// range (where Go's float-to-int conversion is implementation-defined), so
+// it's printed exactly, as gawk does. Otherwise it returns nil.
+func bigIntArg(n float64) *big.Int {
+	if (n >= math.MinInt64 && n < 1<<63) || math.IsNaN(n) || math.IsInf(n, 0) {
+		return nil
 	}
 	i, _ := big.NewFloat(n).Int(nil)
 	return i
