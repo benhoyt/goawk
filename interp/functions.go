@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"sort"
 	"strconv"
@@ -529,6 +530,44 @@ func (s byteString) Format(f fmt.State, verb rune) {
 	}
 }
 
+// nonFinite formats an infinity or NaN for a floating-point conversion like
+// C's printf does: "inf", "-inf" or "nan", or "INF" and "NAN" for the
+// upper-case verbs, padded with spaces to the width. Go's fmt gives "+Inf",
+// "-Inf" and "NaN" instead.
+type nonFinite float64
+
+func (n nonFinite) Format(f fmt.State, verb rune) {
+	str := "inf"
+	if math.IsNaN(float64(n)) {
+		str = "nan"
+	}
+	if verb == 'E' || verb == 'G' || verb == 'X' {
+		str = strings.ToUpper(str)
+	}
+	switch {
+	case math.Signbit(float64(n)):
+		str = "-" + str
+	case f.Flag('+'):
+		str = "+" + str
+	case f.Flag(' '):
+		str = " " + str
+	}
+	width, _ := f.Width() // zero if no width was given
+	if width <= len(str) {
+		io.WriteString(f, str)
+		return
+	}
+	// C pads an infinity or NaN with spaces, even with the '0' flag.
+	padding := strings.Repeat(" ", width-len(str))
+	if f.Flag('-') {
+		io.WriteString(f, str)
+		io.WriteString(f, padding)
+	} else {
+		io.WriteString(f, padding)
+		io.WriteString(f, str)
+	}
+}
+
 // Guts of sprintf() function (also used by "printf" statement)
 func (p *interp) sprintf(format string, args []value) (string, error) {
 	format, types, err := p.parseFmtTypes(format)
@@ -553,7 +592,12 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 		case 'd':
 			v = int64(a.num())
 		case 'f':
-			v = a.num()
+			n := a.num()
+			if math.IsInf(n, 0) || math.IsNaN(n) {
+				v = nonFinite(n)
+			} else {
+				v = n
+			}
 		case 'u':
 			v = uint64(int64(a.num()))
 		case 'c':
