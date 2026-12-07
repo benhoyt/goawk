@@ -1003,13 +1003,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		p.replaceTop(num(float64(awkIndex)))
 
 	case compiler.BuiltinInt:
-		n := p.peekTop().num()
-		if math.IsNaN(n) {
-			// Match previous int64(NaN) conversion, which yields 0.
-			p.replaceTop(num(0))
-		} else {
-			p.replaceTop(num(math.Trunc(n)))
-		}
+		p.replaceTop(num(math.Trunc(p.peekTop().num())))
 
 	case compiler.BuiltinLength:
 		var length int
