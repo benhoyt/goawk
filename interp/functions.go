@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"reflect"
 	"sort"
 	"strconv"
@@ -550,12 +552,21 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 			} else {
 				v = byteString(str)
 			}
-		case 'd':
-			v = int64(a.num())
+		case 'd', 'u':
+			n := a.num()
+			switch {
+			case (n < math.MinInt64 || n >= 1<<63) && !math.IsInf(n, 0):
+				// Go's float to integer conversion is implementation-defined
+				// outside the int64 range, so print such values exactly, as
+				// gawk does.
+				v, _ = big.NewFloat(n).Int(nil)
+			case t == 'd':
+				v = int64(n)
+			default: // 'u'
+				v = uint64(int64(n))
+			}
 		case 'f':
 			v = a.num()
-		case 'u':
-			v = uint64(int64(a.num()))
 		case 'c':
 			var c []byte
 			n, isStr := a.isTrueStr()
