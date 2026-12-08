@@ -1079,46 +1079,27 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 
 	case compiler.BuiltinSubstr:
 		sValue, posValue := p.peekPop()
-		pos := int(posValue.num())
 		s := p.toString(sValue)
+		start := substrBound(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
-			substr = substrChars(s, pos)
+			substr = substrChars(s, start+1)
 		} else {
-			if pos > len(s) {
-				pos = len(s) + 1
-			}
-			if pos < 1 {
-				pos = 1
-			}
-			length := len(s) - pos + 1
-			substr = s[pos-1 : pos-1+length]
+			substr = s[start:]
 		}
 		p.replaceTop(str(substr))
 
 	case compiler.BuiltinSubstrLength:
 		posValue, lengthValue := p.popTwo()
-		length := int(lengthValue.num())
-		pos := int(posValue.num())
 		s := p.toString(p.peekTop())
+		start := substrBound(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
-			substr = substrLengthChars(s, pos, length)
+			length := substrBound(lengthValue.num(), len(s))
+			substr = substrLengthChars(s, start+1, length)
 		} else {
-			if pos > len(s) {
-				pos = len(s) + 1
-			}
-			if pos < 1 {
-				pos = 1
-			}
-			maxLength := len(s) - pos + 1
-			if length < 0 {
-				length = 0
-			}
-			if length > maxLength {
-				length = maxLength
-			}
-			substr = s[pos-1 : pos-1+length]
+			length := substrBound(lengthValue.num(), len(s)-start)
+			substr = s[start : start+length]
 		}
 		p.replaceTop(str(substr))
 
