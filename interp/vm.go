@@ -848,12 +848,13 @@ func (p *interp) execute(code []compiler.Opcode) error {
 				return err
 			}
 			if ret == 1 {
-				err := p.setField(0, line)
+				index := p.peekTop()
+				err := p.setField(int(index.num()), line)
 				if err != nil {
 					return err
 				}
 			}
-			p.push(num(ret))
+			p.replaceTop(num(ret))
 
 		case compiler.GetlineGlobal:
 			redirect := lexer.Token(code[ip])
