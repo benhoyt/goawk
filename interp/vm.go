@@ -849,7 +849,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 			}
 			if ret == 1 {
 				index := p.peekTop()
-				err := p.setField(int(index.num()), line)
+				err := p.setField(intClamp(index.num(), math.MinInt, math.MaxInt), line)
 				if err != nil {
 					return err
 				}

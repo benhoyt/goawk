@@ -979,6 +979,7 @@ BEGIN { x[1]=3; f5(x); print x[1] }
 	{`BEGIN { $0 = "a b c"; "echo foo" | getline $2; print; print NF }`, "", "a foo c\n3\n", "", ""},
 	{`BEGIN { $0 = "a b"; "echo foo" | getline $4; print; print NF }`, "", "a b  foo\n4\n", "", ""},
 	{`BEGIN { print "foo" >"out"; close("out"); $0 = "a b c"; print (getline $(1+1) <"out") + 1, $0 }`, "", "2 a foo c\n", "", ""},
+	{`BEGIN { "echo foo" | getline $1e20 }  # !darwin-gawk - gawk on macOS behaves differently`, "", "", "field index too large: " + strconv.Itoa(math.MaxInt), "access field"},
 	{`BEGIN { print "foo" |"sort"; print "bar" |"sort" }  # !fuzz`, "", "bar\nfoo\n", "", ""},
 	{`BEGIN { "cat" | getline; print }  # !fuzz`, "bar", "bar\n", "", ""},
 	{`BEGIN { print getline x < "/no/such/file" }  # !fuzz`, "", "-1\n", "", ""},
