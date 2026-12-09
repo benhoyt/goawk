@@ -1079,46 +1079,32 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 
 	case compiler.BuiltinSubstr:
 		sValue, posValue := p.peekPop()
-		pos := int(posValue.num())
 		s := p.toString(sValue)
+		// In chars mode, len(s) in bytes is an upper bound on the character
+		// count, so clamping to it doesn't change what substrChars returns.
+		start := intClamp(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
-			substr = substrChars(s, pos)
+			substr = substrChars(s, start+1)
 		} else {
-			if pos > len(s) {
-				pos = len(s) + 1
-			}
-			if pos < 1 {
-				pos = 1
-			}
-			length := len(s) - pos + 1
-			substr = s[pos-1 : pos-1+length]
+			substr = s[start:]
 		}
 		p.replaceTop(str(substr))
 
 	case compiler.BuiltinSubstrLength:
 		posValue, lengthValue := p.popTwo()
-		length := int(lengthValue.num())
-		pos := int(posValue.num())
 		s := p.toString(p.peekTop())
+		// In chars mode, len(s) in bytes is an upper bound on the character
+		// count, so clamping to it doesn't change what substrChars and
+		// substrLengthChars return.
+		start := intClamp(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
-			substr = substrLengthChars(s, pos, length)
+			length := intClamp(lengthValue.num(), len(s))
+			substr = substrLengthChars(s, start+1, length)
 		} else {
-			if pos > len(s) {
-				pos = len(s) + 1
-			}
-			if pos < 1 {
-				pos = 1
-			}
-			maxLength := len(s) - pos + 1
-			if length < 0 {
-				length = 0
-			}
-			if length > maxLength {
-				length = maxLength
-			}
-			substr = s[pos-1 : pos-1+length]
+			length := intClamp(lengthValue.num(), len(s)-start)
+			substr = s[start : start+length]
 		}
 		p.replaceTop(str(substr))
 
@@ -1168,6 +1154,19 @@ func arrayGet(array map[string]value, index string) value {
 		array[index] = v
 	}
 	return v
+}
+
+// intClamp clamps value to the range [0, limit] and converts it to an int.
+// Clamping before converting avoids Go's implementation-defined conversion
+// of out-of-range floats (for example, 1e20). NaN is converted to 0.
+func intClamp(value float64, limit int) int {
+	if value <= 0 || math.IsNaN(value) {
+		return 0
+	}
+	if value >= float64(limit) {
+		return limit
+	}
+	return int(value)
 }
 
 // Stack operations follow. These should be inlined. Instead of just push and
