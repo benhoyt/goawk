@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -358,6 +359,7 @@ BEGIN {
 	// Built-in variables (special variables)
 	{`BEGIN { print ARGC; ARGC=42; print ARGC }  # !gawk`, "", "1\n42\n", "", ""}, // ARGC is properly tested in goawk_test.go
 	{`BEGIN { ARGC=1234567 }`, "", "", "ARGC set too large: 1234567", ""},
+	{`BEGIN { ARGC=1e20 }  # !gawk - gawk doesn't flag this`, "", "", "ARGC set too large: " + strconv.Itoa(math.MaxInt), ""},
 	{`
 BEGIN {
 	print CONVFMT, 1.2345678 ""
@@ -555,6 +557,11 @@ BEGIN {
 		"x", "", "NF set to negative value: -1", "negative value"},
 	{`{ NF=1234567; }`, "x", "", "NF set too large: 1234567", ""},
 	{`BEGIN { $1234567=1 }`, "", "", "field index too large: 1234567", ""},
+	{`{ NF=1e20; }  # !darwin-gawk - gawk on macOS behaves differently`, "x", "", "NF set too large: " + strconv.Itoa(math.MaxInt), "NF set"},
+	{`BEGIN { $1e20=1 }  # !darwin-gawk - gawk on macOS behaves differently`, "", "", "field index too large: " + strconv.Itoa(math.MaxInt), "access field"},
+	{`BEGIN { $1e20++ }  # !darwin-gawk - gawk on macOS behaves differently`, "", "", "field index too large: " + strconv.Itoa(math.MaxInt), "access field"},
+	{`BEGIN { $1e20+=1 }  # !darwin-gawk - gawk on macOS behaves differently`, "", "", "field index too large: " + strconv.Itoa(math.MaxInt), "access field"},
+	{`{ print "[" $1e20 "][" $(-1e20) "]" }  # !gawk - gawk errors on these`, "a b c", "[][]\n", "", ""},
 	{`0 in FS  # !awk - doesn't flag this as an error`, "x", "",
 		`parse error at 1:6: can't use scalar "FS" as array`, "array"},
 	{`{ $$0++; print $0 }`, "2 3 4", "3\n", "", ""},
@@ -712,6 +719,8 @@ function f() {
 	{`BEGIN { print substr("food", -1) }`, "", "food\n", "", ""},
 	{`BEGIN { print substr("food", 5, 8) }`, "", "\n", "", ""},
 	{`BEGIN { print substr("food", 2, -3), substr("fööd", 2, -3) }`, "", " \n", "", ""},
+	{`BEGIN { printf "[%s][%s][%s]", substr("food", 1e20), substr("food", 1e20, 3), substr("food", 2, 1e20) }`, "", "[][][ood]", "", ""},
+	{`BEGIN { nan = log(-1); printf "[%s][%s]", substr("food", nan), substr("food", 2, nan) }  # !gawk - gawk prints warning for log(-1)`, "", "[food][]", "", ""},
 	{`BEGIN { n = split("", a); for (i=1; i<=n; i++) print a[i] }`, "", "", "", ""},
 	{`BEGIN { n = split("", a, "."); for (i=1; i<=n; i++) print a[i] }`, "", "", "", ""},
 	{`BEGIN { n = split("ab c d ", a); for (i=1; i<=n; i++) print a[i] }`, "", "ab\nc\nd\n", "", ""},
@@ -1779,6 +1788,7 @@ func TestCharsMode(t *testing.T) {
 		{`BEGIN { print substr("food", -1, 8), substr("fööd", -1, 8) }`, "", "food fööd\n"},
 		{`BEGIN { print substr("food", 5, 8), substr("fööd", 5, 8) }`, "", " \n"},
 		{`BEGIN { print substr("food", 2, -3), substr("fööd", 2, -3) }`, "", " \n"},
+		{`BEGIN { printf "[%s][%s][%s]", substr("fööd", 1e20), substr("fööd", 1e20, 3), substr("fööd", 2, 1e20) }`, "", "[][][ööd]"},
 	}
 	for _, test := range tests {
 		testName := test.src
