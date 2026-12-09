@@ -68,7 +68,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 
 		case compiler.Field:
 			index := p.peekTop()
-			v := p.getField(int(index.num()))
+			v := p.getField(intClamp(index.num(), math.MinInt, math.MaxInt))
 			p.replaceTop(v)
 
 		case compiler.FieldInt:
@@ -144,7 +144,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 
 		case compiler.AssignField:
 			right, index := p.popTwo()
-			err := p.setField(int(index.num()), p.toString(right))
+			err := p.setField(intClamp(index.num(), math.MinInt, math.MaxInt), p.toString(right))
 			if err != nil {
 				return err
 			}
@@ -155,7 +155,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 			right, index := p.popTwo()
 			n := p.peekTop()
 			if n.num() > 0 {
-				err := p.setField(int(index.num()), p.toString(right))
+				err := p.setField(intClamp(index.num(), math.MinInt, math.MaxInt), p.toString(right))
 				if err != nil {
 					return err
 				}
@@ -213,7 +213,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 		case compiler.IncrField:
 			amount := code[ip]
 			ip++
-			index := int(p.pop().num())
+			index := intClamp(p.pop().num(), math.MinInt, math.MaxInt)
 			v := p.getField(index)
 			err := p.setField(index, p.toString(num(v.num()+float64(amount))))
 			if err != nil {
@@ -262,7 +262,7 @@ func (p *interp) execute(code []compiler.Opcode) error {
 			operation := compiler.AugOp(code[ip])
 			ip++
 			right, indexVal := p.popTwo()
-			index := int(indexVal.num())
+			index := intClamp(indexVal.num(), math.MinInt, math.MaxInt)
 			field := p.getField(index)
 			v, err := p.augAssignOp(operation, field, right)
 			if err != nil {
@@ -1082,7 +1082,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		s := p.toString(sValue)
 		// In chars mode, len(s) in bytes is an upper bound on the character
 		// count, so clamping to it doesn't change what substrChars returns.
-		start := intClamp(posValue.num()-1, len(s))
+		start := intClamp(posValue.num()-1, 0, len(s))
 		var substr string
 		if p.chars {
 			substr = substrChars(s, start+1)
@@ -1097,13 +1097,13 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		// In chars mode, len(s) in bytes is an upper bound on the character
 		// count, so clamping to it doesn't change what substrChars and
 		// substrLengthChars return.
-		start := intClamp(posValue.num()-1, len(s))
+		start := intClamp(posValue.num()-1, 0, len(s))
 		var substr string
 		if p.chars {
-			length := intClamp(lengthValue.num(), len(s))
+			length := intClamp(lengthValue.num(), 0, len(s))
 			substr = substrLengthChars(s, start+1, length)
 		} else {
-			length := intClamp(lengthValue.num(), len(s)-start)
+			length := intClamp(lengthValue.num(), 0, len(s)-start)
 			substr = s[start : start+length]
 		}
 		p.replaceTop(str(substr))
@@ -1156,15 +1156,17 @@ func arrayGet(array map[string]value, index string) value {
 	return v
 }
 
-// intClamp clamps value to the range [0, limit] and converts it to an int.
+// intClamp clamps value to the range [lo, hi] and converts it to an int.
 // Clamping before converting avoids Go's implementation-defined conversion
-// of out-of-range floats (for example, 1e20). NaN is converted to 0.
-func intClamp(value float64, limit int) int {
-	if value <= 0 || math.IsNaN(value) {
-		return 0
+// of out-of-range floats (for example, 1e20). NaN is converted to lo.
+//
+// Use intClamp(value, math.MinInt, math.MaxInt) for a saturating conversion.
+func intClamp(value float64, lo, hi int) int {
+	if value <= float64(lo) || math.IsNaN(value) {
+		return lo
 	}
-	if value >= float64(limit) {
-		return limit
+	if value >= float64(hi) {
+		return hi
 	}
 	return int(value)
 }
