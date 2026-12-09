@@ -640,17 +640,6 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 	return fmt.Sprintf(format, converted...), nil
 }
 
-// Bound substring arguments before converting AWK's float64 numbers to ints.
-func substrBound(value float64, limit int) int {
-	if !(value > 0) {
-		return 0
-	}
-	if value >= float64(limit) {
-		return limit
-	}
-	return int(value)
-}
-
 func substrChars(s string, pos int) string {
 	// Count characters till we get to pos.
 	chars := 1

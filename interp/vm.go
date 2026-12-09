@@ -1080,7 +1080,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 	case compiler.BuiltinSubstr:
 		sValue, posValue := p.peekPop()
 		s := p.toString(sValue)
-		start := substrBound(posValue.num()-1, len(s))
+		start := intClamp(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
 			substr = substrChars(s, start+1)
@@ -1092,13 +1092,13 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 	case compiler.BuiltinSubstrLength:
 		posValue, lengthValue := p.popTwo()
 		s := p.toString(p.peekTop())
-		start := substrBound(posValue.num()-1, len(s))
+		start := intClamp(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
-			length := substrBound(lengthValue.num(), len(s))
+			length := intClamp(lengthValue.num(), len(s))
 			substr = substrLengthChars(s, start+1, length)
 		} else {
-			length := substrBound(lengthValue.num(), len(s)-start)
+			length := intClamp(lengthValue.num(), len(s)-start)
 			substr = s[start : start+length]
 		}
 		p.replaceTop(str(substr))
@@ -1149,6 +1149,19 @@ func arrayGet(array map[string]value, index string) value {
 		array[index] = v
 	}
 	return v
+}
+
+// intClamp clamps value to the range [0, limit] and converts it to an int.
+// Clamping before converting avoids Go's implementation-defined conversion
+// of out-of-range floats (for example, 1e20). NaN is converted to 0.
+func intClamp(value float64, limit int) int {
+	if value <= 0 || math.IsNaN(value) {
+		return 0
+	}
+	if value >= float64(limit) {
+		return limit
+	}
+	return int(value)
 }
 
 // Stack operations follow. These should be inlined. Instead of just push and

@@ -713,6 +713,7 @@ function f() {
 	{`BEGIN { print substr("food", 5, 8) }`, "", "\n", "", ""},
 	{`BEGIN { print substr("food", 2, -3), substr("fööd", 2, -3) }`, "", " \n", "", ""},
 	{`BEGIN { printf "[%s][%s][%s]", substr("food", 1e20), substr("food", 1e20, 3), substr("food", 2, 1e20) }`, "", "[][][ood]", "", ""},
+	{`BEGIN { nan = log(-1); printf "[%s][%s]", substr("food", nan), substr("food", 2, nan) }  # !gawk - gawk prints warning for log(-1)`, "", "[food][]", "", ""},
 	{`BEGIN { n = split("", a); for (i=1; i<=n; i++) print a[i] }`, "", "", "", ""},
 	{`BEGIN { n = split("", a, "."); for (i=1; i<=n; i++) print a[i] }`, "", "", "", ""},
 	{`BEGIN { n = split("ab c d ", a); for (i=1; i<=n; i++) print a[i] }`, "", "ab\nc\nd\n", "", ""},
