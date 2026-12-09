@@ -1080,6 +1080,8 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 	case compiler.BuiltinSubstr:
 		sValue, posValue := p.peekPop()
 		s := p.toString(sValue)
+		// In chars mode, len(s) in bytes is an upper bound on the character
+		// count, so clamping to it doesn't change what substrChars returns.
 		start := intClamp(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
@@ -1092,6 +1094,9 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 	case compiler.BuiltinSubstrLength:
 		posValue, lengthValue := p.popTwo()
 		s := p.toString(p.peekTop())
+		// In chars mode, len(s) in bytes is an upper bound on the character
+		// count, so clamping to it doesn't change what substrChars and
+		// substrLengthChars return.
 		start := intClamp(posValue.num()-1, len(s))
 		var substr string
 		if p.chars {
