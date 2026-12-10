@@ -2329,52 +2329,67 @@ func TestCSV(t *testing.T) {
 	}
 }
 
-func TestCSVMultiRead(t *testing.T) {
+func TestMultiRead(t *testing.T) {
 	tests := []struct {
 		name  string
 		src   string
 		reads []string
 		out   string
 	}{{
-		name:  "UnquotedHeader",
+		name:  "CSVUnquotedHeader",
 		src:   `BEGIN { INPUTMODE="csv header"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"name,age\n", "Bob", ",42\n", "", "Jill,", "37", ""},
 		out:   "Bob,42|Bob|42\nJill,37|Jill|37\n",
 	}, {
-		name:  "QuotedHeader",
+		name:  "CSVQuotedHeader",
 		src:   `BEGIN { INPUTMODE="csv header"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"name,age\n", "\"Bo", "b\"", ",42\n", "\"Ji\n", "ll\",", "37"},
 		out:   "\"Bob\",42|Bob|42\n\"Ji\nll\",37|Ji\nll|37\n",
 	}, {
-		name:  "UnquotedNewline",
+		name:  "CSVUnquotedNewline",
 		src:   `BEGIN { INPUTMODE="csv header"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"name,age\n", "Bob", ",42\n", "Jill,", "37", "\n"},
 		out:   "Bob,42|Bob|42\nJill,37|Jill|37\n",
 	}, {
-		name:  "QuotedNewline",
+		name:  "CSVQuotedNewline",
 		src:   `BEGIN { INPUTMODE="csv header"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"name,age\n", "\"Bo", "b\"", ",42\n", "\"Ji\n", "ll\",", "37\n"},
 		out:   "\"Bob\",42|Bob|42\n\"Ji\nll\",37|Ji\nll|37\n",
 	}, {
-		name:  "UnquotedNoHeader",
+		name:  "CSVUnquotedNoHeader",
 		src:   `BEGIN { INPUTMODE="csv"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"Bob", ",42\n", "", "Jill,", "37", ""},
 		out:   "Bob,42|Bob|42\nJill,37|Jill|37\n",
 	}, {
-		name:  "QuotedNoHeader",
+		name:  "CSVQuotedNoHeader",
 		src:   `BEGIN { INPUTMODE="csv"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"\"Bo", "b\"", ",42\n", "\"Ji\n", "ll\",", "37\n"},
 		out:   "\"Bob\",42|Bob|42\n\"Ji\nll\",37|Ji\nll|37\n",
 	}, {
-		name:  "QuotedCRLF",
+		name:  "CSVQuotedCRLF",
 		src:   `BEGIN { INPUTMODE="csv" } { printf "%s|%s|%s", $0, $1, $2 }`,
 		reads: []string{"\"Ji\r\n", "ll\",", "37"},
 		out:   "\"Ji\nll\",37|Ji\nll|37",
 	}, {
-		name:  "BOMSplitBytes",
+		name:  "CSVBOMSplitBytes",
 		src:   `BEGIN { INPUTMODE="csv"; OFS="|" } { print $0, $1, $2 }`,
 		reads: []string{"\xef", "\xbb", "\xbfBob", ",42\n", "Jill,37\n"},
 		out:   "Bob,42|Bob|42\nJill,37|Jill|37\n",
+	}, {
+		name:  "RegexRSSeparatorSplitAcrossReads",
+		src:   `BEGIN { RS="\n+" } { print NR ": " $0 }`,
+		reads: []string{"a\n", "\n", "b\n\n", "\nc\n"},
+		out:   "1: a\n2: b\n3: c\n",
+	}, {
+		name:  "RegexRSRT",
+		src:   `BEGIN { RS="x+" } { printf "%s|%s|", $0, RT }`,
+		reads: []string{"ax", "xxb", "x"},
+		out:   "a|xxx|b|x|",
+	}, {
+		name:  "RegexRSLiteralSeparator",
+		src:   `BEGIN { RS="--" } { printf "%s|%s|", $0, RT }`,
+		reads: []string{"a--", "b-", "-c"},
+		out:   "a|--|b|--|c||",
 	}}
 
 	for _, test := range tests {
@@ -2402,56 +2417,6 @@ func TestCSVMultiRead(t *testing.T) {
 			}
 			if status != 0 {
 				t.Fatalf("expected status 0, got %d", status)
-			}
-		})
-	}
-}
-
-func TestRegexRSMultiRead(t *testing.T) {
-	tests := []struct {
-		name  string
-		src   string
-		reads []string
-		out   string
-	}{{
-		name:  "SeparatorSplitAcrossReads",
-		src:   `BEGIN { RS="\n+" } { print NR ": " $0 }`,
-		reads: []string{"a\n", "\n", "b\n\n", "\nc\n"},
-		out:   "1: a\n2: b\n3: c\n",
-	}, {
-		name:  "RT",
-		src:   `BEGIN { RS="x+" } { printf "%s|%s|", $0, RT }`,
-		reads: []string{"ax", "xxb", "x"},
-		out:   "a|xxx|b|x|",
-	}, {
-		name:  "LiteralSeparator",
-		src:   `BEGIN { RS="--" } { printf "%s|%s|", $0, RT }`,
-		reads: []string{"a--", "b-", "-c"},
-		out:   "a|--|b|--|c||",
-	}}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			prog, err := parser.ParseProgram([]byte(test.src), nil)
-			if err != nil {
-				t.Fatalf("error parsing program: %v", err)
-			}
-			outBuf := &concurrentBuffer{}
-			config := &interp.Config{
-				Stdin:  &sliceReader{reads: test.reads},
-				Output: outBuf,
-				Error:  outBuf,
-			}
-			_, err = interp.ExecProgram(prog, config)
-			if err != nil {
-				t.Fatalf("error executing program: %v", err)
-			}
-			out := outBuf.String()
-			if runtime.GOOS == "windows" {
-				out = normalizeNewlines(out)
-			}
-			if out != test.out {
-				t.Fatalf("expected/got:\n%q\n%q", test.out, out)
 			}
 		})
 	}
