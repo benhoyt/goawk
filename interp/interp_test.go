@@ -705,6 +705,8 @@ function f() {
 	{`BEGIN { print sprintf("%d", 12, 34) }`, "", "12\n", "", ""},
 	{`BEGIN { print sprintf("% 5d", 42) }`, "", "   42\n", "", ""},
 	{`BEGIN { print sprintf("%*s %.*s", 5, "abc", 5, "abcdefghi") }`, "", "  abc abcde\n", "", ""},
+	// A negative precision passed via "*" is taken as if it were omitted, like C (rather than Go's "%!(BADPREC)").
+	{`BEGIN { printf "%.*f|%.*s|%.*d|%-*.*d|%05.*d|%.*g|%.*c|", -1, 3.14159, -2, "abc", -1, 5, 4, -1, 7, -1, 42, -1, 3.14159265, -1, "hi" }`, "", "3.141590|abc|5|7   |00042|3.14159|h|", "", ""},
 	{`BEGIN { print substr("food", 1) }`, "", "food\n", "", ""},
 	{`BEGIN { print substr("food", 1, 2) }`, "", "fo\n", "", ""},
 	{`BEGIN { print substr("food", 1, 4) }`, "", "food\n", "", ""},
