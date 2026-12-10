@@ -379,7 +379,11 @@ func (p *interp) parseFmtTypes(s string) (format string, types []byte, err error
 		dotSeen := false
 		for i < len(s) && strings.IndexByte(" .-+*#0123456789", s[i]) >= 0 {
 			if s[i] == '*' {
-				types = append(types, 'd')
+				if dotSeen {
+					types = append(types, 'p') // precision
+				} else {
+					types = append(types, 'd') // width
+				}
 			}
 			if s[i] == '.' {
 				dotSeen = true
@@ -568,6 +572,30 @@ func (n nonFinite) Format(f fmt.State, verb rune) {
 	fmt.Fprintf(f, "%*s", width, str)
 }
 
+// noPrecision formats its value with the flags and width it was given, but
+// without the precision. sprintf uses it for a negative precision passed via
+// "*", which C takes as if the precision were omitted.
+type noPrecision struct {
+	v any
+}
+
+func (n noPrecision) Format(f fmt.State, verb rune) {
+	format := []byte{'%'}
+	for _, flag := range "+-# 0" {
+		if f.Flag(int(flag)) {
+			format = append(format, byte(flag))
+		}
+	}
+	if width, ok := f.Width(); ok {
+		format = strconv.AppendInt(format, int64(width), 10)
+	}
+	if verb == 'g' || verb == 'G' {
+		format = append(format, ".6"...) // C's default, see parseFmtTypes
+	}
+	format = append(format, byte(verb))
+	fmt.Fprintf(f, string(format), n.v)
+}
+
 // Guts of sprintf() function (also used by "printf" statement)
 func (p *interp) sprintf(format string, args []value) (string, error) {
 	format, types, err := p.parseFmtTypes(format)
@@ -578,6 +606,7 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 		return "", newError("format error: got %d args, expected %d", len(args), len(types))
 	}
 	converted := make([]any, 0, 7) // up to 7 args won't require heap allocation
+	omitPrec := false
 	for i, t := range types {
 		a := args[i]
 		var v any
@@ -589,9 +618,15 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 			} else {
 				v = byteString(str)
 			}
-		case 'd', 'u':
+		case 'd', 'u', 'p':
 			n := a.num()
 			switch {
+			case t == 'p' && n < 0:
+				// C (and so awk) takes a negative precision as if it were
+				// omitted, but Go's fmt prints "%!(BADPREC)" for it. So pass
+				// zero and format the value that follows without a precision.
+				v = 0
+				omitPrec = true
 			case math.IsInf(n, 0) || math.IsNaN(n):
 				v = nonFinite(n)
 			case n < math.MinInt64 || n >= 1<<63:
@@ -599,7 +634,7 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 				// outside the int64 range, so print such values exactly, as
 				// gawk does.
 				v, _ = big.NewFloat(n).Int(nil)
-			case t == 'd':
+			case t == 'd' || t == 'p':
 				v = int64(n)
 			default: // 'u'
 				v = uint64(int64(n))
@@ -634,6 +669,10 @@ func (p *interp) sprintf(format string, args []value) (string, error) {
 				}
 			}
 			v = c
+		}
+		if omitPrec && t != 'p' {
+			v = noPrecision{v}
+			omitPrec = false
 		}
 		converted = append(converted, v)
 	}
