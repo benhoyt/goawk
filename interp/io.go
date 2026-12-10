@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/benhoyt/goawk/internal/compiler"
 	"github.com/benhoyt/goawk/internal/resolver"
 	"github.com/benhoyt/goawk/lexer"
 )
@@ -456,6 +457,9 @@ type regexSplitter struct {
 	terminator *string
 }
 
+// regexFlagsLen is the number of bytes compiler.AddRegexFlags adds to a regex.
+var regexFlagsLen = len(compiler.AddRegexFlags(""))
+
 func (s regexSplitter) scan(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	if atEOF && len(data) == 0 {
 		return 0, nil, nil
@@ -464,10 +468,12 @@ func (s regexSplitter) scan(data []byte, atEOF bool) (advance int, token []byte,
 	// Note: for a regex such as "()", loc[0]==loc[1]. Gawk behavior for this
 	// case is to match the entire input.
 	if loc != nil && loc[0] != loc[1] {
-		if loc[1] == len(data) && !atEOF {
-			// The match runs to the end of the data read so far, so it may
-			// continue in the next read (for example RS="\n+"). Unless the
-			// regex is a plain string, request more data before splitting.
+		// More data could give a longer match (RS="\n+") or one that starts
+		// earlier (RS="b|abcd" with "abc" read so far). Like gawk, unless RS
+		// is a plain string, request more data if the match ends within
+		// len(RS) bytes of the end of the data read so far.
+		rsLen := len((*s.re).String()) - regexFlagsLen
+		if !atEOF && len(data)-loc[1] < rsLen {
 			if _, complete := (*s.re).LiteralPrefix(); !complete {
 				return 0, nil, nil
 			}
