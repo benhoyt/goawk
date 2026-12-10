@@ -2386,6 +2386,16 @@ func TestMultiRead(t *testing.T) {
 		reads: []string{"ax", "xxb", "x"},
 		out:   "a|xxx|b|x|",
 	}, {
+		name:  "RegexRSLookaheadWindow",
+		src:   `BEGIN { RS="b|a.{20}z" } { printf "%s|%s|", $0, RT }`,
+		reads: []string{"xabcccccccc", "ccccccccccczY"},
+		out:   "x|abcccccccccccccccccccz|Y||",
+	}, {
+		name:  "RegexRSBeyondLookahead", // match ends len(RS) bytes from end: splits early, like gawk
+		src:   `BEGIN { RS="b|a.{20}z" } { printf "%s|%s|", $0, RT }`,
+		reads: []string{"xabccccccccc", "cccccccccczY"},
+		out:   "xa|b|ccccccccccccccccccczY||",
+	}, {
 		name:  "RegexRSLiteralSeparator",
 		src:   `BEGIN { RS="--" } { printf "%s|%s|", $0, RT }`,
 		reads: []string{"a--", "b-", "-c"},
