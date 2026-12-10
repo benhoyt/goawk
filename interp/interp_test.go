@@ -2407,6 +2407,56 @@ func TestCSVMultiRead(t *testing.T) {
 	}
 }
 
+func TestRegexRSMultiRead(t *testing.T) {
+	tests := []struct {
+		name  string
+		src   string
+		reads []string
+		out   string
+	}{{
+		name:  "SeparatorSplitAcrossReads",
+		src:   `BEGIN { RS="\n+" } { print NR ": " $0 }`,
+		reads: []string{"a\n", "\n", "b\n\n", "\nc\n"},
+		out:   "1: a\n2: b\n3: c\n",
+	}, {
+		name:  "RT",
+		src:   `BEGIN { RS="x+" } { printf "%s|%s|", $0, RT }`,
+		reads: []string{"ax", "xxb", "x"},
+		out:   "a|xxx|b|x|",
+	}, {
+		name:  "LiteralSeparator",
+		src:   `BEGIN { RS="--" } { printf "%s|%s|", $0, RT }`,
+		reads: []string{"a--", "b-", "-c"},
+		out:   "a|--|b|--|c||",
+	}}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			prog, err := parser.ParseProgram([]byte(test.src), nil)
+			if err != nil {
+				t.Fatalf("error parsing program: %v", err)
+			}
+			outBuf := &concurrentBuffer{}
+			config := &interp.Config{
+				Stdin:  &sliceReader{reads: test.reads},
+				Output: outBuf,
+				Error:  outBuf,
+			}
+			_, err = interp.ExecProgram(prog, config)
+			if err != nil {
+				t.Fatalf("error executing program: %v", err)
+			}
+			out := outBuf.String()
+			if runtime.GOOS == "windows" {
+				out = normalizeNewlines(out)
+			}
+			if out != test.out {
+				t.Fatalf("expected/got:\n%q\n%q", test.out, out)
+			}
+		})
+	}
+}
+
 func TestFileSystemReadOnly(t *testing.T) {
 	fsys := fstest.MapFS{
 		"file.txt": &fstest.MapFile{Data: []byte("read test\n")},

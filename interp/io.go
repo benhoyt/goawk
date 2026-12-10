@@ -460,10 +460,19 @@ func (s regexSplitter) scan(data []byte, atEOF bool) (advance int, token []byte,
 	if atEOF && len(data) == 0 {
 		return 0, nil, nil
 	}
-	loc := (*s.re).FindIndex(data)
+	re := *s.re
+	loc := re.FindIndex(data)
 	// Note: for a regex such as "()", loc[0]==loc[1]. Gawk behavior for this
 	// case is to match the entire input.
 	if loc != nil && loc[0] != loc[1] {
+		if loc[1] == len(data) && !atEOF {
+			// The match runs to the end of the data read so far, so it may
+			// continue in the next read (for example RS="\n+"). Unless the
+			// regex is a plain string, request more data before splitting.
+			if _, complete := re.LiteralPrefix(); !complete {
+				return 0, nil, nil
+			}
+		}
 		*s.terminator = string(data[loc[0]:loc[1]]) // set RT special variable
 		return loc[1], data[:loc[0]], nil
 	}
