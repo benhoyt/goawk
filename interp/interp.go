@@ -65,7 +65,7 @@ type returnValue struct {
 }
 
 func (r returnValue) Error() string {
-	return "<return " + r.Value.str("%.6g") + ">"
+	return "<return " + r.Value.str() + ">"
 }
 
 type interp struct {
@@ -156,7 +156,8 @@ type interp struct {
 	randSeed          float64
 	exitStatus        int
 	regexCache        map[string]*regexp.Regexp
-	formatCache       map[string]cachedFormat
+	formatCache       map[string]*printfFormat
+	formatBuf         []byte // reused by interp.format
 	csvJoinFieldsBuf  bytes.Buffer
 	chars             bool
 	newlineOutputCRLF bool
@@ -446,7 +447,7 @@ func newInterp(program *parser.Program) *interp {
 
 	// Initialize defaults
 	p.regexCache = make(map[string]*regexp.Regexp, 10)
-	p.formatCache = make(map[string]cachedFormat, 10)
+	p.formatCache = make(map[string]*printfFormat, 10)
 	p.randSeed = 1.0
 	seed := math.Float64bits(p.randSeed)
 	p.random = rand.New(rand.NewSource(int64(seed)))
@@ -1087,18 +1088,29 @@ func (p *interp) toOutputString(v value) string {
 
 // Convert a number to a string using the given CONVFMT or OFMT value.
 func (p *interp) numToString(n float64, f numFormat) string {
-	if !f.isFloat && needsNumFormat(n) {
-		if f.hasStr {
-			// Converting a number with a CONVFMT that has an %s conversion
-			// would recurse forever, as %s converts using CONVFMT. Gawk and
-			// mawk produce an empty string here, so do the same.
-			return ""
-		}
-		// A format such as "%d" or "%c" that needs the number converted to
-		// something other than a float: hand it to sprintf.
-		return p.formatNum(f, num(n))
+	if !needsNumFormat(n) {
+		return numToStr(n)
 	}
-	return numToStr(n, f.goFormat)
+	switch {
+	case f.parsed == nil && f.format == defaultNumFormat.format:
+		return numToStr(n)
+	case f.parsed == nil:
+		// Format is invalid or needs more than one argument. Other AWKs
+		// raise an error here; we use the format as a literal string, which
+		// is what Gawk does for an invalid conversion.
+		return f.format
+	case f.hasStr:
+		// Converting a number with a CONVFMT that has an %s conversion
+		// would recurse forever, as %s converts using CONVFMT. Gawk and
+		// mawk produce an empty string here, so do the same.
+		return ""
+	}
+	args := [1]value{num(n)}
+	s, err := p.format(f.parsed, args[:])
+	if err != nil {
+		return f.format
+	}
+	return s
 }
 
 // Compile regex string (or fetch from regex cache)

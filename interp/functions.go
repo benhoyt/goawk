@@ -4,11 +4,7 @@ package interp
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
-	"io"
-	"math"
-	"math/big"
 	"reflect"
 	"sort"
 	"strconv"
@@ -348,296 +344,37 @@ func (p *interp) sub(regex, repl, in string, global bool) (out string, num int, 
 	return out, count, nil
 }
 
-type cachedFormat struct {
-	format string
-	types  []byte
-}
-
-// Parse given sprintf format string into Go format string, along with
-// type conversion specifiers. Output is memoized in a simple cache
-// for performance.
-func (p *interp) parseFmtTypes(s string) (format string, types []byte, err error) {
-	if item, ok := p.formatCache[s]; ok {
-		return item.format, item.types, nil
-	}
-
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] != '%' {
-			out = append(out, s[i])
-			continue
-		}
-		out = append(out, '%')
-		i++
-		if i >= len(s) {
-			return "", nil, errors.New("expected type specifier after %")
-		}
-		if s[i] == '%' {
-			out = append(out, '%')
-			continue
-		}
-		dotSeen := false
-		for i < len(s) && strings.IndexByte(" .-+*#0123456789", s[i]) >= 0 {
-			if s[i] == '*' {
-				types = append(types, 'd')
-			}
-			if s[i] == '.' {
-				dotSeen = true
-			}
-			out = append(out, s[i])
-			i++
-		}
-		if i >= len(s) {
-			return "", nil, errors.New("expected type specifier after %")
-		}
-		var t byte
-		switch s[i] {
-		case 's':
-			t = 's'
-			out = append(out, 's')
-		case 'd':
-			t = 'd'
-			out = append(out, 'd')
-		case 'o', 'x', 'X':
-			t = 'u'
-			out = append(out, s[i])
-		case 'i':
-			t = 'd'
-			out = append(out, 'd')
-		case 'f', 'e', 'E':
-			t = 'f'
-			out = append(out, s[i])
-		case 'g', 'G':
-			t = 'f'
-			// C's %g/%G default to 6 significant digits, but Go's fmt uses the
-			// shortest round-trippable representation when no precision is given.
-			// Inject the C default so a bare %g matches POSIX awk, gawk, etc.
-			if !dotSeen {
-				out = append(out, '.', '6')
-			}
-			out = append(out, s[i])
-		case 'a':
-			t = 'f'
-			out = append(out, 'x')
-		case 'A':
-			t = 'f'
-			out = append(out, 'X')
-		case 'u':
-			t = 'u'
-			out = append(out, 'd')
-		case 'c':
-			t = 'c'
-			out = append(out, 's')
-		default:
-			return "", nil, fmt.Errorf("invalid format type %q", s[i])
-		}
-		types = append(types, t)
-	}
-
-	// Dumb, non-LRU cache: just cache the first N formats
-	format = string(out)
-	if len(p.formatCache) < maxCachedFormats {
-		p.formatCache[s] = cachedFormat{format, types}
-	}
-	return format, types, nil
-}
-
 // numFormat is a parsed CONVFMT or OFMT value. Parsing it when the special
 // variable is set (rather than on every conversion) keeps number-to-string
-// conversion fast in the usual case.
+// conversion fast.
 type numFormat struct {
-	format   string // format as set by the AWK program (what getSpecial returns)
-	goFormat string // equivalent Go format string (only used if isFloat)
-	isFloat  bool   // format is a single float conversion, so value.str can do it
-	hasStr   bool   // format includes an %s conversion (see interp.numToString)
+	format string        // format as set by the AWK program (what getSpecial returns)
+	parsed *printfFormat // parsed format, or nil if it's the default or can't be used
+	hasStr bool          // format includes an %s conversion (see interp.numToString)
 }
 
-// The default CONVFMT and OFMT, also used as the fallback for a format that
-// value.str can't apply directly.
-var defaultNumFormat = numFormat{format: "%.6g", goFormat: "%.6g", isFloat: true}
+// The default CONVFMT and OFMT, which numToStr handles directly.
+var defaultNumFormat = numFormat{format: "%.6g"}
 
-// Parse a CONVFMT or OFMT value for later use by interp.formatNum.
+// Parse a CONVFMT or OFMT value for later use by interp.numToString.
 func (p *interp) parseNumFormat(format string) numFormat {
-	goFormat, types, err := p.parseFmtTypes(format)
-	if err == nil && len(types) == 1 && types[0] == 'f' {
-		// A single floating-point conversion: the normal case, which
-		// value.str can format directly.
-		return numFormat{format: format, goFormat: goFormat, isFloat: true}
+	f := numFormat{format: format}
+	if format == defaultNumFormat.format {
+		return f
 	}
-	// Anything else (no conversions at all, or one that needs the number
-	// converted to an integer or character, such as %d or %c) goes via sprintf.
-	f := numFormat{format: format, goFormat: defaultNumFormat.goFormat}
-	for _, t := range types {
-		if t == 's' {
+	parsed, err := p.parseFormat(format)
+	if err != nil || parsed.nargs > 1 {
+		// Format is invalid or needs more than one argument, so it's used
+		// as a literal string (see interp.numToString).
+		return f
+	}
+	f.parsed = parsed
+	for _, c := range parsed.convs {
+		if c.verb == 's' {
 			f.hasStr = true
 		}
 	}
 	return f
-}
-
-// Format a number using a CONVFMT or OFMT value that value.str can't apply
-// directly, such as "%d" or "%c". Only called for values that actually need
-// formatting (see needsNumFormat).
-func (p *interp) formatNum(f numFormat, v value) string {
-	s, err := p.sprintf(f.format, []value{v})
-	if err != nil {
-		// Format is invalid or needs more than one argument. Other AWKs
-		// raise an error here; we use the format as a literal string, which
-		// is what Gawk does for an invalid conversion.
-		return f.format
-	}
-	return s
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
-// byteString formats itself like a plain string, except that %s width and
-// precision count bytes rather than Unicode characters (which is what Go's
-// fmt does). It's used for non-ASCII strings when not in chars mode, so that
-// "%.1s" truncates to the first byte, like awk in the C locale. (For ASCII
-// there's nothing to do: bytes and characters are the same thing.)
-type byteString string
-
-func (s byteString) Format(f fmt.State, verb rune) {
-	str := string(s)
-	if prec, ok := f.Precision(); ok && prec < len(str) {
-		str = str[:prec]
-	}
-	width, ok := f.Width()
-	if !ok {
-		width = 0 // older Go versions (such as 1.20) can return a stale width when none was given
-	}
-	if width <= len(str) {
-		io.WriteString(f, str)
-		return
-	}
-	// Note that fmt reports the '0' flag even when '-' is also present, but
-	// like Go's fmt (and C), zero padding only applies on the left.
-	pad := " "
-	if f.Flag('0') && !f.Flag('-') {
-		pad = "0"
-	}
-	padding := strings.Repeat(pad, width-len(str))
-	if f.Flag('-') {
-		io.WriteString(f, str)
-		io.WriteString(f, padding)
-	} else {
-		io.WriteString(f, padding)
-		io.WriteString(f, str)
-	}
-}
-
-// nonFinite formats an infinity or NaN like C's printf does for a
-// floating-point conversion: "inf", "-inf" or "nan", or "INF" and "NAN" for
-// the upper-case verbs, padded with spaces to the width. Go's fmt gives "+Inf",
-// "-Inf" and "NaN" instead. It's also used for the integer conversions, which
-// can't represent such values, so they print the same way (as gawk does).
-type nonFinite float64
-
-func (n nonFinite) Format(f fmt.State, verb rune) {
-	str := "inf"
-	if math.IsNaN(float64(n)) {
-		str = "nan"
-	}
-	if verb == 'E' || verb == 'G' || verb == 'X' {
-		str = strings.ToUpper(str)
-	}
-	switch {
-	case math.Signbit(float64(n)):
-		str = "-" + str
-	case f.Flag('+'):
-		str = "+" + str
-	case f.Flag(' '):
-		str = " " + str
-	}
-	// C pads an infinity or NaN with spaces, even with the '0' flag.
-	width, ok := f.Width()
-	if !ok {
-		width = 0 // older Go versions (such as 1.20) can return a stale width when none was given
-	}
-	if f.Flag('-') {
-		width = -width
-	}
-	fmt.Fprintf(f, "%*s", width, str)
-}
-
-// Guts of sprintf() function (also used by "printf" statement)
-func (p *interp) sprintf(format string, args []value) (string, error) {
-	format, types, err := p.parseFmtTypes(format)
-	if err != nil {
-		return "", newError("format error: %s", err)
-	}
-	if len(types) > len(args) {
-		return "", newError("format error: got %d args, expected %d", len(args), len(types))
-	}
-	converted := make([]any, 0, 7) // up to 7 args won't require heap allocation
-	for i, t := range types {
-		a := args[i]
-		var v any
-		switch t {
-		case 's':
-			str := p.toString(a)
-			if p.chars || isASCII(str) {
-				v = str
-			} else {
-				v = byteString(str)
-			}
-		case 'd', 'u':
-			n := a.num()
-			switch {
-			case math.IsInf(n, 0) || math.IsNaN(n):
-				v = nonFinite(n)
-			case n < math.MinInt64 || n >= 1<<63:
-				// Go's float to integer conversion is implementation-defined
-				// outside the int64 range, so print such values exactly, as
-				// gawk does.
-				v, _ = big.NewFloat(n).Int(nil)
-			case t == 'd':
-				v = int64(n)
-			default: // 'u'
-				v = uint64(int64(n))
-			}
-		case 'f':
-			n := a.num()
-			if math.IsInf(n, 0) || math.IsNaN(n) {
-				v = nonFinite(n)
-			} else {
-				v = n
-			}
-		case 'c':
-			var c []byte
-			n, isStr := a.isTrueStr()
-			if isStr {
-				s := p.toString(a)
-				if len(s) == 0 {
-					c = []byte{0}
-				} else if p.chars {
-					_, size := utf8.DecodeRuneInString(s)
-					c = []byte(s[:size])
-				} else {
-					c = []byte{s[0]}
-				}
-			} else {
-				if p.chars {
-					buf := make([]byte, utf8.UTFMax)
-					size := utf8.EncodeRune(buf, rune(n))
-					c = buf[:size]
-				} else {
-					c = []byte{byte(n)}
-				}
-			}
-			v = c
-		}
-		converted = append(converted, v)
-	}
-	return fmt.Sprintf(format, converted...), nil
 }
 
 func substrChars(s string, pos int) string {
