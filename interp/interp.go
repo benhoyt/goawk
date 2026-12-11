@@ -85,6 +85,7 @@ type interp struct {
 	noFileWrites  bool
 	noFileReads   bool
 	shellCommand  []string
+	exec          func(context.Context, string, io.Reader, io.Writer, io.Writer) (int, error)
 	csvOutput     *bufio.Writer
 	noArgVars     bool
 	splitBuffer   []byte
@@ -262,6 +263,22 @@ type Config struct {
 	// Exec args used to run system shell. Typically, this will
 	// be {"/bin/sh", "-c"}
 	ShellCommand []string
+
+	// Exec, if set, runs the shell command line cmdline for system(),
+	// "cmd" | getline and print | "cmd", in place of os/exec and
+	// ShellCommand. It returns the exit status of the command, which
+	// system() and close() return (use 256 plus the signal number for a
+	// command killed by a signal, as GoAWK does with os/exec). A non-nil
+	// error means the command could not run: GoAWK prints the error, and
+	// the status is -1.
+	//
+	// For system(), Exec runs before the program continues. For the two
+	// pipe forms, Exec runs in its own goroutine, with stdin or stdout
+	// connected to the program by an io.Pipe, and it may write to stdout
+	// and stderr while the program also writes to them. If the program
+	// closes the pipe first, the command's reads or writes on it fail.
+	// Exec should return when ctx is done.
+	Exec func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 
 	// List of name-value pairs to be assigned to the ENVIRON special
 	// array, for example []string{"USER", "bob", "HOME", "/home/bob"}.
@@ -577,6 +594,7 @@ func (p *interp) setExecuteConfig(config *Config) error {
 
 	// Set up I/O structures
 	p.noExec = config.NoExec
+	p.exec = config.Exec
 	p.noFileWrites = config.NoFileWrites
 	p.noFileReads = config.NoFileReads
 	p.stdin = config.Stdin
