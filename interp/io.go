@@ -323,14 +323,14 @@ func (p *interp) newScanner(input io.Reader, buffer []byte) *bufio.Scanner {
 			setFieldNames: p.setFieldNames,
 		}
 		scanner.Split(splitter.scan)
-	case p.recordSep == "\n":
-		// Scanner default is to split on newlines
 	case p.recordSep == "":
 		// Empty string for RS means split on \n\n (blank lines)
 		splitter := blankLineSplitter{terminator: &p.recordTerminator}
 		scanner.Split(splitter.scan)
 	case len(p.recordSep) == 1:
-		splitter := byteSplitter{sep: p.recordSep[0]}
+		// A pointer to p.recordSep, so that a change to RS during execution
+		// is seen by the splitter; see byteSplitter.
+		splitter := byteSplitter{rs: &p.recordSep, lastSep: p.recordSep[0]}
 		scanner.Split(splitter.scan)
 	case utf8.RuneCountInString(p.recordSep) >= 1:
 		// Multi-byte and single char but multi-byte RS use regex
@@ -430,20 +430,43 @@ func (s blankLineSplitter) scan(data []byte, atEOF bool) (advance int, token []b
 
 // Splitter that splits records on the given separator byte
 type byteSplitter struct {
-	sep byte
+	// Use a pointer to p.recordSep so that the splitter always reads the
+	// current separator, allowing dynamic changes to RS during execution,
+	// the same way regexSplitter does.
+	rs *string
+	// lastSep is the separator to keep using when RS is no longer a single
+	// byte, which this splitter cannot handle; a change between categories
+	// (single character to regex, or to paragraph mode) does not take effect
+	// mid-stream.
+	lastSep byte
 }
 
-func (s byteSplitter) scan(data []byte, atEOF bool) (advance int, token []byte, err error) {
+func (s *byteSplitter) scan(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	sep := s.lastSep
+	if len(*s.rs) == 1 {
+		sep = (*s.rs)[0]
+		s.lastSep = sep
+	}
 	if atEOF && len(data) == 0 {
 		return 0, nil, nil
 	}
-	if i := bytes.IndexByte(data, s.sep); i >= 0 {
+	if i := bytes.IndexByte(data, sep); i >= 0 {
 		// We have a full sep-terminated record
-		return i + 1, data[:i], nil
+		token := data[:i]
+		if sep == '\n' {
+			// Match the behaviour of bufio.ScanLines, which drops a CR
+			// before the LF so that Windows line endings work.
+			token = dropCR(token)
+		}
+		return i + 1, token, nil
 	}
 	// If at EOF, we have a final, non-terminated record; return it
 	if atEOF {
-		return len(data), data, nil
+		token := data
+		if sep == '\n' {
+			token = dropCR(token)
+		}
+		return len(data), token, nil
 	}
 	// Request more data
 	return 0, nil, nil
