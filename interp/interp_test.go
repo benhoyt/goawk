@@ -478,6 +478,9 @@ Record = record 3 and RT = []
 	{`BEGIN { RS=".." } { print $0 RT }  # !posix`, "foo bar bazz", "fo\no \nba\nr \nba\nzz\n", "", ""},
 	// Dynamically changing RS (regex) between records
 	{`BEGIN { RS="\\.+" } NR==2 { RS="x+" } { print NR, $0 }  # !posix !awk`, "1.2..3xxx4x5", "1 1\n2 2\n3 3\n4 4\n5 5\n", "", ""},
+	// Dynamically changing RS between single-character separators
+	{`BEGIN { RS="x" } NR==1 { RS="," } { print NR, $0 }`, "axb,c,d", "1 a\n2 b\n3 c\n4 d\n", "", ""},
+	{`NR==1 { RS="," } { print NR, $0 }`, "a\nb,c,d", "1 a\n2 b\n3 c\n4 d\n", "", ""},
 	{`
 # Regression test for https://github.com/benhoyt/goawk/issues/143
 BEGIN { RS=".{9}" }
