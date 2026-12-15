@@ -16,6 +16,9 @@ You can also read one of the articles I've written about GoAWK:
 * A description of the [code coverage feature](https://benhoyt.com/writings/goawk-coverage/), contributed by Volodymyr Gubarkov
 
 
+**Currently only collaborators on the project can open PRs.** I made this change to avoid huge swaths of AI contributions. Not all of them were bad, but many were to handle rare edge cases or added cruft that I didn't want, and I just don't have time to review that volume of contributions. You can still open an issue; but please give your rationale and real-world motivation for the change, not just "AI found a bug".
+
+
 ## Basic usage
 
 To use the command-line version, download one of the [release binaries](https://github.com/benhoyt/goawk/releases). You can also use `go install` to build and install it from source, and then run it using `goawk` (assuming `~/go/bin` is in your `PATH`):
