@@ -1,0 +1,579 @@
+// AWK's printf and sprintf: parse a format string and format values the way
+// C's printf does (and so POSIX awk, gawk, and the one true awk).
+//
+// We don't use Go's fmt package for this, because its verbs differ from C's
+// in enough small ways (%c, %u, %i, the default %g precision, the "#" and
+// "0" flags, negative precisions, inf and nan, exponent digits for %a...)
+// that adapting it was more code than doing the job directly. The digits
+// themselves come from strconv, which does the hard part: correctly rounded
+// floating-point conversion.
+
+package interp
+
+import (
+	"bytes"
+	"errors"
+	"math"
+	"math/big"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// printfFormat is a parsed printf format string. Parsed formats are cached
+// in interp.formatCache, so a format is only parsed once.
+type printfFormat struct {
+	convs []printfConv // the conversions, in order
+	tail  string       // literal text after the last conversion
+	nargs int          // number of arguments the conversions use, including those for '*'
+}
+
+// printfConv is one conversion specification, such as "%-*.3d", along with
+// the literal text before it.
+type printfConv struct {
+	prefix    string // literal text before the conversion, with "%%" already unescaped
+	starWidth bool   // width comes from an argument ("*")
+	starPrec  bool   // precision comes from an argument (".*")
+	fmtSpec
+}
+
+// fmtSpec says how to format a single value. Width and precision are -1 if
+// they weren't given.
+type fmtSpec struct {
+	verb  byte // one of "diouxXeEfFgGaAcs"
+	minus bool // '-' flag: left-justify within the width
+	plus  bool // '+' flag: always print a sign for a signed conversion
+	space bool // ' ' flag: print a space if there's no sign
+	hash  bool // '#' flag: alternate form
+	zero  bool // '0' flag: pad with zeros instead of spaces
+	width int
+	prec  int
+}
+
+// C's width and precision are ints: larger values aren't representable (and
+// glibc's printf fails with EOVERFLOW), so we make them an error too.
+const maxFmtWidth = math.MaxInt32
+
+var errFmtWidth = errors.New("width or precision too large")
+
+// Parse given printf format string (or fetch it from the cache).
+func (p *interp) parseFormat(s string) (*printfFormat, error) {
+	if f, ok := p.formatCache[s]; ok {
+		return f, nil
+	}
+	f, err := parseFormat(s)
+	if err != nil {
+		return nil, err
+	}
+	// Dumb, non-LRU cache: just cache the first N formats
+	if len(p.formatCache) < maxCachedFormats {
+		p.formatCache[s] = f
+	}
+	return f, nil
+}
+
+func parseFormat(s string) (*printfFormat, error) {
+	f := &printfFormat{}
+	var lit []byte // literal text since the last conversion
+	i := 0
+	for i < len(s) {
+		if s[i] != '%' {
+			lit = append(lit, s[i])
+			i++
+			continue
+		}
+		i++
+		c := printfConv{fmtSpec: fmtSpec{width: -1, prec: -1}}
+
+		// Flags, in any order.
+	flags:
+		for ; i < len(s); i++ {
+			switch s[i] {
+			case '-':
+				c.minus = true
+			case '+':
+				c.plus = true
+			case ' ':
+				c.space = true
+			case '#':
+				c.hash = true
+			case '0':
+				c.zero = true
+			case '\'':
+				// Thousands grouping: there's none in the C locale.
+			default:
+				break flags
+			}
+		}
+
+		// Width.
+		var err error
+		if i < len(s) && s[i] == '*' {
+			c.starWidth = true
+			i++
+		} else if c.width, i, err = parseFmtNum(s, i); err != nil {
+			return nil, err
+		}
+
+		// Precision: "." on its own means zero.
+		if i < len(s) && s[i] == '.' {
+			i++
+			if i < len(s) && s[i] == '*' {
+				c.starPrec = true
+				i++
+			} else if c.prec, i, err = parseFmtNum(s, i); err != nil {
+				return nil, err
+			} else if c.prec < 0 {
+				c.prec = 0
+			}
+		}
+
+		// Length modifiers are meaningless in AWK, but allow them (as gawk
+		// does) for those used to writing "%ld" in C.
+		for i < len(s) && strings.IndexByte("hlLqjzt", s[i]) >= 0 {
+			i++
+		}
+
+		if i >= len(s) {
+			return nil, errors.New("expected type specifier after %")
+		}
+		c.verb = s[i]
+		i++
+		switch c.verb {
+		case '%':
+			// Like gawk and glibc, ignore flags, width, and precision.
+			lit = append(lit, '%')
+			continue
+		case 'd', 'i', 'o', 'u', 'x', 'X', 'e', 'E', 'f', 'F', 'g', 'G', 'a', 'A', 'c', 's':
+		default:
+			return nil, errors.New("invalid format type " + strconv.QuoteRune(rune(c.verb)))
+		}
+		c.prefix = string(lit)
+		lit = lit[:0]
+		f.convs = append(f.convs, c)
+		f.nargs++
+		if c.starWidth {
+			f.nargs++
+		}
+		if c.starPrec {
+			f.nargs++
+		}
+	}
+	f.tail = string(lit)
+	return f, nil
+}
+
+// Parse a width or precision at s[i:], returning -1 if there are no digits.
+func parseFmtNum(s string, i int) (n, end int, err error) {
+	n = -1
+	for ; i < len(s) && s[i] >= '0' && s[i] <= '9'; i++ {
+		if n < 0 {
+			n = 0
+		}
+		n = n*10 + int(s[i]-'0')
+		if n > maxFmtWidth {
+			return 0, 0, errFmtWidth
+		}
+	}
+	return n, i, nil
+}
+
+// Guts of sprintf() function (also used by "printf" statement)
+func (p *interp) sprintf(format string, args []value) (string, error) {
+	f, err := p.parseFormat(format)
+	if err != nil {
+		return "", newError("format error: %s", err)
+	}
+	if f.nargs > len(args) {
+		return "", newError("format error: got %d args, expected %d", len(args), f.nargs)
+	}
+	s, err := p.format(f, args)
+	if err != nil {
+		return "", newError("format error: %s", err)
+	}
+	return s, nil
+}
+
+// Format args (which must have at least f.nargs values) using f.
+func (p *interp) format(f *printfFormat, args []value) (string, error) {
+	// Take the buffer while we use it: formatting an argument with %s can
+	// convert a number with a CONVFMT such as "%d", which calls back into
+	// here.
+	buf := p.formatBuf[:0]
+	p.formatBuf = nil
+
+	for i := range f.convs {
+		c := &f.convs[i]
+		buf = append(buf, c.prefix...)
+		spec := c.fmtSpec
+		if c.starWidth {
+			w, ok, err := starArg(args[0].num())
+			args = args[1:]
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				if w < 0 {
+					// A negative width is a '-' flag and a positive width.
+					spec.minus = true
+					w = -w
+				}
+				spec.width = w
+			}
+		}
+		if c.starPrec {
+			pr, ok, err := starArg(args[0].num())
+			args = args[1:]
+			if err != nil {
+				return "", err
+			}
+			if ok && pr >= 0 {
+				spec.prec = pr
+			} // else a negative precision is taken as if it were omitted
+		}
+		a := args[0]
+		args = args[1:]
+
+		switch spec.verb {
+		case 's':
+			buf = appendString(buf, p.toString(a), spec, p.chars)
+		case 'c':
+			buf = p.appendChar(buf, a, spec)
+		case 'd', 'i', 'o', 'u', 'x', 'X':
+			buf = appendInt(buf, a.num(), spec)
+		default:
+			buf = appendFloat(buf, a.num(), spec)
+		}
+	}
+	buf = append(buf, f.tail...)
+
+	s := string(buf)
+	if cap(buf) <= 64*1024 { // don't hang onto huge buffers
+		p.formatBuf = buf
+	}
+	return s, nil
+}
+
+// Convert an argument for a '*' width or precision to an int. As in gawk, a
+// nan, infinite, or out-of-range value is taken as if the width or precision
+// had been omitted (ok is false).
+func starArg(n float64) (v int, ok bool, err error) {
+	if math.IsNaN(n) || n <= math.MinInt64 || n >= math.MaxInt64 {
+		return 0, false, nil
+	}
+	i := int64(n)
+	if i > maxFmtWidth || i < -maxFmtWidth {
+		return 0, false, errFmtWidth
+	}
+	return int(i), true, nil
+}
+
+// Append s formatted with %s. In chars mode, the width and precision count
+// Unicode characters, otherwise bytes.
+func appendString(dst []byte, s string, spec fmtSpec, chars bool) []byte {
+	start := len(dst)
+	n := len(s)
+	if chars {
+		n = 0
+		for i := range s {
+			if n == spec.prec {
+				s = s[:i]
+				break
+			}
+			n++
+		}
+	} else if spec.prec >= 0 && spec.prec < n {
+		s = s[:spec.prec]
+		n = spec.prec
+	}
+	dst = append(dst, s...)
+	// Like C (and gawk), the '0' flag only applies to numeric conversions.
+	return pad(dst, start, start, n, spec, false)
+}
+
+// Append the value formatted with %c: the first character of a string, or
+// the character with the given code for a number. In chars mode the code is
+// a Unicode code point, otherwise a byte value.
+func (p *interp) appendChar(dst []byte, v value, spec fmtSpec) []byte {
+	start := len(dst)
+	n, isStr := v.isTrueStr()
+	if isStr {
+		s := p.toString(v)
+		switch {
+		case s == "":
+			dst = append(dst, 0)
+		case p.chars:
+			_, size := utf8.DecodeRuneInString(s)
+			dst = append(dst, s[:size]...)
+		default:
+			dst = append(dst, s[0])
+		}
+	} else {
+		var code int64
+		if !math.IsNaN(n) && n > math.MinInt64 && n < math.MaxInt64 {
+			code = int64(n)
+		}
+		if p.chars {
+			r := utf8.RuneError
+			if code >= 0 && code <= utf8.MaxRune {
+				r = rune(code)
+			}
+			dst = utf8.AppendRune(dst, r)
+		} else {
+			dst = append(dst, byte(code)) // like C, keep the low 8 bits
+		}
+	}
+	return pad(dst, start, start, 1, spec, false) // nor do the precision and '0' flag
+}
+
+// Append n formatted with an integer conversion: %d, %i, %o, %u, %x, or %X.
+func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		// C can't represent these as an integer, so like gawk print them as
+		// the floating-point conversions do.
+		return appendNonFinite(dst, n, spec)
+	}
+	start := len(dst)
+	signed := spec.verb == 'd' || spec.verb == 'i'
+	base := 10
+	switch spec.verb {
+	case 'o':
+		base = 8
+	case 'x', 'X':
+		base = 16
+	}
+
+	var neg bool
+	var u uint64
+	var b *big.Int
+	switch {
+	case n < math.MinInt64 || n >= 1<<63:
+		// Go's float to integer conversion is implementation-defined outside
+		// the int64 range, so print such values exactly, as gawk does.
+		b, _ = big.NewFloat(n).Int(nil)
+		neg = b.Sign() < 0
+		b.Abs(b)
+	case signed:
+		i := int64(n)
+		neg = i < 0
+		u = uint64(i)
+		if neg {
+			u = -u
+		}
+	default:
+		u = uint64(int64(n)) // like C, a negative value wraps around
+	}
+	isZero := b == nil && u == 0
+
+	switch {
+	case neg:
+		dst = append(dst, '-')
+	case signed && spec.plus:
+		dst = append(dst, '+')
+	case signed && spec.space:
+		dst = append(dst, ' ')
+	}
+	if spec.hash && base == 16 && !isZero {
+		dst = append(dst, '0', spec.verb) // "0x" or "0X"
+	}
+	digits := len(dst)
+	switch {
+	case spec.prec == 0 && isZero:
+		// Zero with a zero precision has no digits at all.
+	case b != nil:
+		dst = b.Append(dst, base)
+	default:
+		dst = strconv.AppendUint(dst, u, base)
+	}
+	if spec.verb == 'X' {
+		upper(dst[digits:])
+	}
+	// The precision is the minimum number of digits.
+	if nd := len(dst) - digits; spec.prec > nd {
+		dst = insertRepeat(dst, digits, '0', spec.prec-nd)
+	}
+	// The alternate form of %o has a leading zero.
+	if spec.hash && base == 8 && (len(dst) == digits || dst[digits] != '0') {
+		dst = insertRepeat(dst, digits, '0', 1)
+	}
+	// With a precision, the '0' flag is ignored.
+	return pad(dst, start, digits, len(dst)-start, spec, spec.zero && spec.prec < 0)
+}
+
+// Append n formatted with a floating-point conversion: %e, %E, %f, %F, %g,
+// %G, %a, or %A.
+func appendFloat(dst []byte, n float64, spec fmtSpec) []byte {
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return appendNonFinite(dst, n, spec)
+	}
+	start := len(dst)
+	switch {
+	case math.Signbit(n):
+		dst = append(dst, '-')
+		n = -n
+	case spec.plus:
+		dst = append(dst, '+')
+	case spec.space:
+		dst = append(dst, ' ')
+	}
+	num := len(dst)
+	prec := spec.prec
+	switch spec.verb {
+	case 'f', 'F':
+		if prec < 0 {
+			prec = 6
+		}
+		dst = strconv.AppendFloat(dst, n, 'f', prec, 64)
+	case 'e', 'E':
+		if prec < 0 {
+			prec = 6
+		}
+		dst = strconv.AppendFloat(dst, n, 'e', prec, 64)
+	case 'g', 'G':
+		dst = appendG(dst, n, prec, spec.hash)
+	default: // 'a', 'A'
+		dst = strconv.AppendFloat(dst, n, 'x', prec, 64)
+		// Go always gives the exponent at least two digits, C as few as
+		// possible: "0x1p+00" should be "0x1p+0".
+		p := len(dst) - 4
+		if dst[p] == 'p' && dst[p+2] == '0' {
+			dst = append(dst[:p+2], dst[p+3])
+		}
+	}
+	// The alternate form always has a decimal point (before any exponent).
+	if spec.hash && bytes.IndexByte(dst[num:], '.') < 0 {
+		expChar := byte('e')
+		if spec.verb == 'a' || spec.verb == 'A' {
+			expChar = 'p' // 'e' is a hex digit
+		}
+		end := len(dst)
+		if i := bytes.IndexByte(dst[num:], expChar); i >= 0 {
+			end = num + i
+		}
+		dst = insertRepeat(dst, end, '.', 1)
+	}
+	if spec.verb == 'E' || spec.verb == 'G' || spec.verb == 'A' {
+		upper(dst[num:])
+	}
+	zeroAt := num
+	if spec.verb == 'a' || spec.verb == 'A' {
+		zeroAt += 2 // zeros go after the "0x"
+	}
+	return pad(dst, start, zeroAt, len(dst)-start, spec, spec.zero)
+}
+
+// Append n (which is finite and not negative) formatted with %g. As C
+// specifies, this is %e if the exponent is less than -4 or not less than the
+// precision, otherwise %f, with trailing zeros removed (unless the
+// alternate form was asked for).
+func appendG(dst []byte, n float64, prec int, hash bool) []byte {
+	if prec < 0 {
+		prec = 6
+	} else if prec == 0 {
+		prec = 1
+	}
+	start := len(dst)
+	// The exponent is the one %e gives with this precision (after rounding).
+	dst = strconv.AppendFloat(dst, n, 'e', prec-1, 64)
+	e := len(dst) - 4 // exponent is "e+dd" or (if 3 digits) "e+ddd"
+	if dst[e] != 'e' {
+		e--
+	}
+	exp := 0
+	for _, d := range dst[e+2:] {
+		exp = exp*10 + int(d-'0')
+	}
+	if dst[e+1] == '-' {
+		exp = -exp
+	}
+	if exp < -4 || exp >= prec {
+		if !hash {
+			end := trimZeros(dst[start:e]) + start
+			dst = append(dst[:end], dst[e:]...)
+		}
+		return dst
+	}
+	dst = strconv.AppendFloat(dst[:start], n, 'f', prec-1-exp, 64)
+	if !hash {
+		dst = dst[:start+trimZeros(dst[start:])]
+	}
+	return dst
+}
+
+// Return the length of the number in b without trailing zeros after its
+// decimal point (and without the decimal point if that's all that's left).
+func trimZeros(b []byte) int {
+	if bytes.IndexByte(b, '.') < 0 {
+		return len(b)
+	}
+	n := len(b)
+	for b[n-1] == '0' {
+		n--
+	}
+	if b[n-1] == '.' {
+		n--
+	}
+	return n
+}
+
+// Append an infinity or nan like C's printf does: "inf", "-inf", or "nan"
+// (or "INF" and "NAN" for the upper-case verbs). Unlike Go's fmt and like C,
+// it's padded with spaces even with the '0' flag.
+func appendNonFinite(dst []byte, n float64, spec fmtSpec) []byte {
+	start := len(dst)
+	switch {
+	case math.Signbit(n):
+		dst = append(dst, '-')
+	case spec.plus:
+		dst = append(dst, '+')
+	case spec.space:
+		dst = append(dst, ' ')
+	}
+	s := "inf"
+	if math.IsNaN(n) {
+		s = "nan"
+	}
+	if strings.IndexByte("EFGAX", spec.verb) >= 0 {
+		s = strings.ToUpper(s)
+	}
+	dst = append(dst, s...)
+	return pad(dst, start, start, len(dst)-start, spec, false)
+}
+
+// Pad the field in dst[start:], which is n characters wide, to the width in
+// spec. A left-justified field is padded with spaces on the right; otherwise
+// it's padded with zeros inserted at zeroAt (after any sign) if zero is true,
+// or with spaces on the left.
+func pad(dst []byte, start, zeroAt, n int, spec fmtSpec, zero bool) []byte {
+	if n >= spec.width {
+		return dst
+	}
+	count := spec.width - n
+	switch {
+	case spec.minus:
+		return insertRepeat(dst, len(dst), ' ', count)
+	case zero:
+		return insertRepeat(dst, zeroAt, '0', count)
+	default:
+		return insertRepeat(dst, start, ' ', count)
+	}
+}
+
+// Insert count copies of c into dst at index i.
+func insertRepeat(dst []byte, i int, c byte, count int) []byte {
+	end := len(dst)
+	dst = append(dst, make([]byte, count)...) // doesn't allocate except to grow dst
+	copy(dst[i+count:], dst[i:end])
+	for j := i; j < i+count; j++ {
+		dst[j] = c
+	}
+	return dst
+}
+
+func upper(b []byte) {
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 'a' + 'A'
+		}
+	}
+}

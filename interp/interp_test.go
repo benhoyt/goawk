@@ -100,7 +100,8 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { printf "%3s:%.1s", "╋", "╋" }  # !awk !gawk`, "", "╋:\xe2", "", ""},
 	{`BEGIN { printf "[%-4s]", "╋" }  # !awk !gawk`, "", "[╋ ]", "", ""},
 	{`BEGIN { printf "[%*.*s]", 4, 1, "╋" }  # !awk !gawk`, "", "[   \xe2]", "", ""}, // dynamic width and precision too
-	{`BEGIN { printf "[%06s][%-06s]", "╋", "╋" }  # !awk !gawk`, "", "[000╋][╋   ]", "", ""},
+	// Like C, the '0' flag doesn't apply to %s
+	{`BEGIN { printf "[%06s][%-06s]", "╋", "╋" }  # !awk !gawk`, "", "[   ╋][╋   ]", "", ""},
 	{`BEGIN { printf "%.1g", 42 }  # !windows-gawk`, "", "4e+01", "", ""}, // for some reason gawk gives "4e+001" on Windows
 	{`BEGIN { printf "%g", 12345.678 }`, "", "12345.7", "", ""},           // bare %g defaults to 6 significant digits (like C/awk)
 	{`BEGIN { printf "%G", 12345.678 }`, "", "12345.7", "", ""},
@@ -124,9 +125,9 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { printf "%u %x %o", 1e19, 1e19, 1e19 }  # !awk`, "", "10000000000000000000 8ac7230489e80000 1053071060221172000000", "", ""},
 	{`BEGIN { printf "%d %i %d", 1e19, -1e19, 1e30 }  # !awk`, "", "10000000000000000000 -10000000000000000000 1000000000000000019884624838656", "", ""},
 	{`BEGIN { printf "[%25d][%-22u]", 1e19, 1e19 }  # !awk`, "", "[     10000000000000000000][10000000000000000000  ]", "", ""},
-	// Note that Go's fmt %a/%A always has a two-digit exponent with a leading zero, but who cares -- it's rarely used.
-	// Also, the output is normalised differently on Gawk under Windows as 0x9.a51eb851eb85p+7, so skip there.
+	// The output of %a is normalised differently on Gawk under Windows (as 0x9.a51eb851eb85p+7), so skip there.
 	{`BEGIN { printf "%a %A\n", 1234.56, 1234.56 }  # !windows-gawk`, "", "0x1.34a3d70a3d70ap+10 0X1.34A3D70A3D70AP+10\n", "", ""},
+	{`BEGIN { printf "[%a][%a][%A][%#.0a][%010a][%+a]", 1, -1.5, 255, 1, 1.5, 0 }  # !windows-gawk`, "", "[0x1p+0][-0x1.8p+0][0X1.FEP+7][0x1.p+0][0x001.8p+0][+0x0p+0]", "", ""},
 	// Infinity and NaN are formatted like C's printf ("inf", "nan"), not like Go's fmt ("+Inf", "NaN").
 	{`BEGIN { inf = 2^1024; printf "%f %e %g %.2f %a|%6f|%-6f|", inf, inf, inf, -inf, inf, inf, inf }  # !gawk - newer Gawk prints "+inf"`, "", "inf inf inf -inf inf|   inf|inf   |", "", ""},
 	{`BEGIN { inf = 2^1024; printf "%E %G %A %+f|% f|%06f|", inf, -inf, inf, inf, inf, -inf }  # !gawk`, "", "INF -INF INF +inf| inf|  -inf|", "", ""},
@@ -136,6 +137,29 @@ NR==3, NR==5 { print NR }
 		"inf inf inf inf INF inf -inf|  inf|inf  |+inf|", "", ""},
 	{`BEGIN { nan = log(-1); printf "%d %u %X|%5d|", nan, nan, nan, nan }  # !awk !gawk !posix - sign of NaN varies`, "",
 		"nan nan NAN|  nan|", "", ""},
+	// Flags and precision with integer conversions, as in C
+	{`BEGIN { printf "[%.0d][%5.0d][%+.d][% .d][%.0x][%#.0o][%#x][%#o]", 0, 0, 0, 0, 0, 0, 0, 0 }`, "", "[][     ][+][ ][][0][0][0]", "", ""},
+	{`BEGIN { printf "[%.3d][%08.3d][%-8.3d][%+.3d][%#.3x][%#05x][%#.3o]", -5, 5, 5, 5, 255, 255, 1 }`, "", "[-005][     005][005     ][+005][0x0ff][0x0ff][001]", "", ""},
+	{`BEGIN { printf "[%+u][% x][%+o][%+ d][%-05d][%00005d]", 5, 5, 5, 3, 5, 6 }`, "", "[5][5][5][+3][5    ][00006]", "", ""},
+	{`BEGIN { printf "[%i][%d][%d][%x][%.20d]", 3.99, -3.99, -0.5, 23.7, 1 }`, "", "[3][-3][0][17][00000000000000000001]", "", ""},
+	// Alternate form and rounding with floating-point conversions
+	{`BEGIN { printf "[%#.0f][%#.0e][%#g][%#.3g][%#.0g][%.0g]", 2.5, 2.5, 2.5, 100, 0.5, 0.5 }`, "", "[2.][2.e+00][2.50000][100.][0.5][0.5]", "", ""},
+	{`BEGIN { printf "[%g][%g][%g][%g][%G]", 1e-4, 1e-5, 123456, 1234567, 1e-10 }  # !windows-gawk`, "", "[0.0001][1e-05][123456][1.23457e+06][1E-10]", "", ""},
+	{`BEGIN { printf "[%.20f][%.17g][%f]", 0.1, 0.1, 1e22 }`, "", "[0.10000000000000000555][0.10000000000000001][10000000000000000000000.000000]", "", ""},
+	{`BEGIN { printf "[%010.3f][%-010.3f|][%+010.3f][% 010.3f]", -3.14159, 3.14159, 3.14159, 3.14159 }`, "", "[-00003.142][3.142     |][+00003.142][ 00003.142]", "", ""},
+	{`BEGIN { printf "[%f][%e][%g][%d]", -0.0, -0.0, -0.0, -0.0 }`, "", "[-0.000000][-0.000000e+00][-0][0]", "", ""},
+	{`BEGIN { printf "[%F][%5.1F]", 1.25, 2.25 }`, "", "[1.250000][  2.2]", "", ""},
+	{`BEGIN { printf "%F %F", -log(0), log(-1) }  # !awk !gawk !posix - gawk prints "+INF", sign of NaN varies`, "", "INF NAN", "", ""},
+	// Glibc (and so Gawk) has a bug here: it drops the trailing zeros when rounding increases the exponent.
+	{`BEGIN { printf "%#g", 999999.5 }  # !gawk`, "", "1.00000e+06", "", ""},
+	// %c and %s don't use the precision (for %c) or the '0' flag
+	{`BEGIN { printf "[%.0c][%3c][%-3c][%05c][%05s]", "x", 66, "x", "y", "ab" }`, "", "[x][  B][x  ][    y][   ab]", "", ""},
+	{`BEGIN { printf "%c%c%c%c", 4294967295, -1, 256+65, 1e30 }  # !gawk - Gawk uses UTF-8 here`, "", "\xff\xffA\x00", "", ""},
+	// Like Gawk, allow C's length modifiers (and the "'" flag), and ignore flags and width for "%%"
+	{`BEGIN { printf "[%5%][%ld][%lf][%hd][%'d]", 5, 1.5, 3, 1234567 }  # !posix`, "", "[%][5][1.500000][3][1234567]", "", ""},
+	{`BEGIN { printf "%5" }  # !awk !gawk - Gawk prints it literally`, "", "", "format error: expected type specifier after %", ""},
+	{`BEGIN { printf "%*d", 1e10, 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%3000000000d", 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
 
 	// if and loop statements
 	{`BEGIN { if (1) print "t"; }`, "", "t\n", "", ""},
@@ -375,6 +399,7 @@ BEGIN {
 	{`BEGIN { CONVFMT = "%x"; print 1234.5678 "" }`, "", "4d2\n", "", ""},
 	{`BEGIN { CONVFMT = "%o"; print 1234.5678 "" }`, "", "2322\n", "", ""},
 	{`BEGIN { CONVFMT = "%e"; print 1234.5678 "" }  # !windows-gawk`, "", "1.234568e+03\n", "", ""},
+	{`BEGIN { CONVFMT = "%#.3g"; x = 2.5 ""; CONVFMT = "[%08.3f]"; print x, 3.14159 "" }`, "", "2.50 [0003.142]\n", "", ""},
 	{`BEGIN { CONVFMT = "x%dy"; print 1234.5678 "" }`, "", "x1234y\n", "", ""},
 	{`BEGIN { CONVFMT = "abc"; print 1234.5678 "" }`, "", "abc\n", "", ""},
 	{`BEGIN { CONVFMT = ""; print "[" 1234.5678 "" "]" }`, "", "[]\n", "", ""},
@@ -705,6 +730,11 @@ function f() {
 	{`BEGIN { print sprintf("%d", 12, 34) }`, "", "12\n", "", ""},
 	{`BEGIN { print sprintf("% 5d", 42) }`, "", "   42\n", "", ""},
 	{`BEGIN { print sprintf("%*s %.*s", 5, "abc", 5, "abcdefghi") }`, "", "  abc abcde\n", "", ""},
+	// A negative precision from "*" is taken as if it were omitted, like C. It's truncated to an integer first.
+	{`BEGIN { printf "%.*f|%.*s|%.*d|%-*.*d|%05.*d|%.*g|%.*c|", -1, 3.14159, -2, "abc", -1, 5, 4, -1, 7, -1, 42, -1, 3.14159265, -1, "hi" }`, "", "3.141590|abc|5|7   |00042|3.14159|h|", "", ""},
+	{`BEGIN { printf "[%.*f][%.*d][%*d][%*d]", -0.5, 3.14159, -0.9, 0, 2.7, 1, -2.7, 1 }`, "", "[3][][ 1][1 ]", "", ""},
+	// Like Gawk, a nan or infinite width or precision is taken as if it were omitted
+	{`BEGIN { nan = log(-1); inf = -log(0); printf "[%.*s][%*s|][%.*f][%*d|]", nan, "abc", nan, "x", inf, 1.5, -inf, 7 }  # !awk`, "", "[abc][x|][1.500000][7|]", "", ""},
 	{`BEGIN { print substr("food", 1) }`, "", "food\n", "", ""},
 	{`BEGIN { print substr("food", 1, 2) }`, "", "fo\n", "", ""},
 	{`BEGIN { print substr("food", 1, 4) }`, "", "food\n", "", ""},
@@ -1744,6 +1774,98 @@ func TestConfigVarsCorrect(t *testing.T) {
 	expected := "length of config.Vars must be a multiple of 2, not 1"
 	if err == nil || err.Error() != expected {
 		t.Fatalf("expected error %q, got: %v", expected, err)
+	}
+}
+
+// Test printf against Gawk with every combination of flags, and a range of
+// widths, precisions, conversions, and values.
+func TestPrintfMatchesGawk(t *testing.T) {
+	if !strings.Contains(awkExe, "gawk") || runtime.GOOS == "windows" {
+		// Windows Gawk formats some things differently, such as using three
+		// digits for the %e exponent.
+		t.Skip("only run with Gawk, and not on Windows")
+	}
+
+	flags := []string{"-", "+", " ", "#", "0"}
+	var flagSets []string
+	for mask := 0; mask < 1<<len(flags); mask++ {
+		var s string
+		for i, flag := range flags {
+			if mask&(1<<i) != 0 {
+				s += flag
+			}
+		}
+		flagSets = append(flagSets, s)
+	}
+	widths := []string{"", "1", "8"}
+	precs := []string{"", ".", ".1", ".3", ".10"}
+	// Not included: fractions between -1 and 1 for the integer conversions
+	// (Gawk checks for zero before truncating them, unlike C, so "%.0d" of 0.5
+	// gives "0" instead of ""), and values whose rounding increases the
+	// exponent with "%#g" (a glibc bug: see the "%#g" test in interpTests).
+	ints := []string{"0", "1", "-1", "42", "-42", "3.99", "-3.99", "255", "123456789", "1e15+0.3", "-0.0"}
+	floats := append(ints, "0.5", "2.5", "0.000123456", "1e-5", "1e100", "-1e-100", "100000", "1e6", "9.9999995")
+	strs := []string{`""`, `"a"`, `"hello"`, `"12abc"`, `65`, `97.9`}
+
+	var src strings.Builder
+	src.WriteString("BEGIN {\n")
+	for _, verb := range "diouxXeEfFgGcs" {
+		values := floats
+		switch verb {
+		case 'd', 'i', 'o', 'u', 'x', 'X':
+			values = ints
+		case 'c', 's':
+			values = strs
+		}
+		for _, flagSet := range flagSets {
+			for _, width := range widths {
+				for _, prec := range precs {
+					format := "%" + flagSet + width + prec + string(verb)
+					for _, value := range values {
+						fmt.Fprintf(&src, "printf \"%%s\\t[%s]\\n\", %q, %s\n", format, format+" "+value, value)
+					}
+				}
+			}
+		}
+	}
+	src.WriteString("}\n")
+
+	srcPath := filepath.Join(t.TempDir(), "printf.awk")
+	err := os.WriteFile(srcPath, []byte(src.String()), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(awkExe, "-f", srcPath)
+	cmd.Env = []string{"LC_ALL=C"}
+	expected, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("error running %s: %v", awkExe, err)
+	}
+
+	prog, err := parser.ParseProgram([]byte(src.String()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	_, err = interp.ExecProgram(prog, &interp.Config{Output: &output})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expectedLines := strings.Split(string(expected), "\n")
+	outputLines := strings.Split(output.String(), "\n")
+	if len(outputLines) != len(expectedLines) {
+		t.Fatalf("expected %d lines, got %d", len(expectedLines), len(outputLines))
+	}
+	failures := 0
+	for i := range expectedLines {
+		if outputLines[i] != expectedLines[i] {
+			t.Errorf("expected %q, got %q", expectedLines[i], outputLines[i])
+			failures++
+			if failures >= 20 {
+				t.Fatalf("too many failures")
+			}
+		}
 	}
 }
 
