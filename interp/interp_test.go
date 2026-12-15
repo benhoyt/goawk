@@ -402,6 +402,7 @@ BEGIN {
 	{`{ print NR, FNR } END { print NR, FNR }`, "a\nb\nc\n", "1 1\n2 2\n3 3\n3 3\n", "", ""},
 	// Other FNR behaviour is tested in goawk_test.go
 	{`BEGIN { print "|" FS "|"; FS="," } { print $1, $2 }`, "a b\na,b\nx,,y", "| |\na b \na b\nx \n", "", ""},
+	{`BEGIN { FS="," } { print NF, "<"$1">", "<"$NF">" }`, "a,b,c\nx\n,y,,\n,\nz,w", "3 <a> <c>\n1 <x> <x>\n4 <> <>\n2 <> <>\n2 <z> <w>\n", "", ""},
 	{`BEGIN { print "|" FS "|"; FS="\\." } { print $1, $2 }`, "a b\na.b\nx..y", "| |\na b \na b\nx \n", "", ""},
 	// ASCII unit and record separator
 	{`BEGIN { FS="\x1f"; RS="\x1e"; OFS="," } { print $1, $2, $3 }  # !posix`,
@@ -3177,6 +3178,13 @@ func BenchmarkGetField(b *testing.B) {
 	input := strings.Join(inputLines, "\n")
 	expected := strings.Join(expectedLines, "\n")
 	benchmarkProgram(b, nil, input, expected, "{ print $1, $3 }")
+}
+
+func BenchmarkSingleByteFS(b *testing.B) {
+	b.StopTimer()
+	b.ReportAllocs()
+	input := strings.Repeat("a,b,c,d,e,f,g,h\n", b.N)
+	benchmarkProgram(b, nil, input, fmt.Sprint(8*b.N), `BEGIN { FS="," } { n += NF } END { print n }`)
 }
 
 func BenchmarkSetField(b *testing.B) {
