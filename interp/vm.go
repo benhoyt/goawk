@@ -980,13 +980,18 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			p.push(num(0))
 		}
 
-	case compiler.BuiltinGsub:
+	case compiler.BuiltinGsub, compiler.BuiltinSub:
 		regex, repl, in := p.peekPeekPop()
-		out, n, err := p.sub(p.toString(regex), p.toString(repl), p.toString(in), true)
+		global := builtinOp == compiler.BuiltinGsub
+		out, n, err := p.sub(p.toString(regex), p.toString(repl), p.toString(in), global)
 		if err != nil {
 			return err
 		}
-		p.replaceTwo(num(float64(n)), str(out))
+		// Preserve the original value and its type when nothing matched.
+		if n > 0 {
+			in = str(out)
+		}
+		p.replaceTwo(num(float64(n)), in)
 
 	case compiler.BuiltinIndex:
 		sValue, substr := p.peekPop()
@@ -1069,14 +1074,6 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		p.randSeed = p.peekTop().num()
 		p.random.Seed(int64(math.Float64bits(p.randSeed)))
 		p.replaceTop(num(prevSeed))
-
-	case compiler.BuiltinSub:
-		regex, repl, in := p.peekPeekPop()
-		out, n, err := p.sub(p.toString(regex), p.toString(repl), p.toString(in), false)
-		if err != nil {
-			return err
-		}
-		p.replaceTwo(num(float64(n)), str(out))
 
 	case compiler.BuiltinSubstr:
 		sValue, posValue := p.peekPop()

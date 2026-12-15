@@ -742,6 +742,8 @@ function f() {
 	{`{ print sub(/\./, ",", $f()); print }  function f() { print "f"; return 2 }`,
 		"x 1.2.3 y", "f\n1\nx 1,2.3 y\n", "", ""},
 	{`{ print sub(/\./, ","); print $0 }`, "1.2.3", "1\n1,2.3\n", "", ""},
+	{`BEGIN { x = 1.23456789; print sub(/z/, "a", x); printf "%.8f\n", x }`, "", "0\n1.23456789\n", "", ""},
+	{`{ a[1] = $1; print gsub(/z/, "a", a[1]); print (a[1] < 2) }`, "10", "0\n0\n", "", ""},
 	{`BEGIN { x = "1.2.3"; print gsub(/\./, ",", x); print x }`, "", "2\n1,2,3\n", "", ""},
 	{`{ print gsub(/\./, ","); print $0 }`, "1.2.3", "2\n1,2,3\n", "", ""},
 	{`{ print gsub(/[0-9]/, "(&)"); print $0 }`, "0123x. 42y", "6\n(0)(1)(2)(3)x. (4)(2)y\n", "", ""},
