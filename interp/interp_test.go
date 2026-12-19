@@ -3,6 +3,7 @@ package interp_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"flag"
@@ -1826,6 +1827,93 @@ func TestShellCommand(t *testing.T) {
 			func(config *interp.Config) {
 				config.ShellCommand = []string{"foobar3982"}
 			})
+	}
+}
+
+// fakeExec is a Config.Exec that runs a few made-up commands without a shell.
+func fakeExec(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	name, arg, _ := strings.Cut(cmdline, " ")
+	switch name {
+	case "echo":
+		_, err := fmt.Fprintln(stdout, arg)
+		return 0, err
+	case "warn":
+		_, err := fmt.Fprintln(stderr, arg)
+		return 0, err
+	case "upper":
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return 0, err
+		}
+		_, err = io.WriteString(stdout, strings.ToUpper(string(b)))
+		return 0, err
+	case "yes":
+		for i := 0; i < 1000000; i++ {
+			if _, err := io.WriteString(stdout, "y\n"); err != nil {
+				return 1, nil
+			}
+		}
+		return 0, nil
+	case "exit":
+		return strconv.Atoi(arg)
+	case "ctx":
+		return ctx.Value(execKey{}).(int), nil
+	}
+	return 0, fmt.Errorf("%s: not found", name)
+}
+
+type execKey struct{}
+
+func TestExec(t *testing.T) {
+	tests := []struct {
+		src string
+		in  string
+		out string
+	}{
+		{`BEGIN { print system("echo foo") }`, "", "foo\n0\n"},
+		{`BEGIN { print system("exit 3") }`, "", "3\n"},
+		{`BEGIN { print system("warn oops") }`, "", "oops\n0\n"},
+		{`BEGIN { system("upper") }`, "abc\n", "ABC\n"},
+		{`BEGIN { print system("nope") }`, "", "nope: not found\n-1\n"},
+		{`BEGIN { printf "x"; system("echo y") }`, "", "xy\n"},
+		{`BEGIN { "echo foo" | getline x; print x; print close("echo foo") }`, "", "foo\n0\n"},
+		{`BEGIN { while (("echo a b" | getline) > 0) n++; print n, $2 }`, "", "1 b\n"},
+		{`BEGIN { "exit 4" | getline; print close("exit 4") }`, "", "4\n"},
+		{`BEGIN { "yes" | getline x; print x; print close("yes") }`, "", "y\n1\n"},
+		{`BEGIN { print ("nope" | getline); print close("nope") }`, "", "0\nerror closing \"nope\": nope: not found\n-1\n"},
+		{`BEGIN { print "a" | "upper"; print "b" | "upper"; print close("upper") }`, "", "A\nB\n0\n"},
+		{`BEGIN { print "a" | "exit 5"; print close("exit 5") }`, "", "5\n"},
+		{`BEGIN { print "x" | "upper" }`, "", "X\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.src, func(t *testing.T) {
+			testGoAWK(t, test.src, test.in, test.out, "", nil, func(config *interp.Config) {
+				config.Exec = fakeExec
+			})
+		})
+	}
+}
+
+func TestExecContext(t *testing.T) {
+	prog, err := parser.ParseProgram([]byte(`BEGIN { print system("ctx") }`), nil)
+	if err != nil {
+		t.Fatalf("error parsing: %v", err)
+	}
+	interpreter, err := interp.New(prog)
+	if err != nil {
+		t.Fatalf("error creating interpreter: %v", err)
+	}
+	var out bytes.Buffer
+	ctx := context.WithValue(context.Background(), execKey{}, 7)
+	_, err = interpreter.ExecuteContext(ctx, &interp.Config{
+		Output: &out,
+		Exec:   fakeExec,
+	})
+	if err != nil {
+		t.Fatalf("error executing: %v", err)
+	}
+	if out.String() != "7\n" {
+		t.Fatalf("expected %q, got %q", "7\n", out.String())
 	}
 }
 

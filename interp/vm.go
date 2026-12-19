@@ -1114,6 +1114,19 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			return newError("can't call system() due to NoExec")
 		}
 		cmdline := p.toString(p.peekTop())
+		if p.exec != nil {
+			_ = p.flushAll() // ensure synchronization
+			exitCode, err := p.exec(p.execContext(), cmdline, p.stdin, p.output, p.errorOutput)
+			if err != nil {
+				if p.checkCtx && p.ctx.Err() != nil {
+					return p.ctx.Err()
+				}
+				p.printErrorf("%v\n", err)
+				exitCode = -1
+			}
+			p.replaceTop(num(float64(exitCode)))
+			return nil
+		}
 		cmd := p.execShell(cmdline)
 		cmd.Stdin = p.stdin
 		cmd.Stdout = p.output
