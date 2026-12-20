@@ -323,18 +323,12 @@ func (p *interp) newScanner(input io.Reader, buffer []byte) *bufio.Scanner {
 			setFieldNames: p.setFieldNames,
 		}
 		scanner.Split(splitter.scan)
-	case p.recordSep == "\n":
-		// Scanner default is to split on newlines
-	case p.recordSep == "":
-		// Empty string for RS means split on \n\n (blank lines)
-		splitter := blankLineSplitter{terminator: &p.recordTerminator}
-		scanner.Split(splitter.scan)
-	case len(p.recordSep) == 1:
-		splitter := byteSplitter{sep: p.recordSep[0]}
-		scanner.Split(splitter.scan)
-	case utf8.RuneCountInString(p.recordSep) >= 1:
-		// Multi-byte and single char but multi-byte RS use regex
-		splitter := regexSplitter{re: &p.recordSepRegex, terminator: &p.recordTerminator}
+	default:
+		splitter := recordSplitter{
+			rs:        &p.recordSep,
+			blankLine: blankLineSplitter{terminator: &p.recordTerminator},
+			regex:     regexSplitter{re: &p.recordSepRegex, terminator: &p.recordTerminator},
+		}
 		scanner.Split(splitter.scan)
 	}
 	scanner.Buffer(buffer, maxRecordLength)
@@ -371,6 +365,33 @@ func dropLF(data []byte) []byte {
 		return data[:len(data)-1]
 	}
 	return data
+}
+
+// Splitter that splits records according to the current value of RS. It
+// chooses the splitter on every call, rather than once when the Scanner is
+// created, so that a change to RS takes effect from the next record, even
+// partway through an input stream. The Scanner's buffered input is kept.
+type recordSplitter struct {
+	rs        *string // pointer to p.recordSep
+	blankLine blankLineSplitter
+	regex     regexSplitter
+}
+
+func (s recordSplitter) scan(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	rs := *s.rs
+	switch {
+	case rs == "\n":
+		// Handles Windows line endings by dropping a CR before the LF
+		return bufio.ScanLines(data, atEOF)
+	case rs == "":
+		// Empty string for RS means split on \n\n (blank lines)
+		return s.blankLine.scan(data, atEOF)
+	case len(rs) == 1:
+		return byteSplitter{sep: rs[0]}.scan(data, atEOF)
+	default:
+		// Multi-byte and single char but multi-byte RS use regex
+		return s.regex.scan(data, atEOF)
+	}
 }
 
 type blankLineSplitter struct {
