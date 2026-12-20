@@ -478,6 +478,18 @@ Record = record 3 and RT = []
 	{`BEGIN { RS=".." } { print $0 RT }  # !posix`, "foo bar bazz", "fo\no \nba\nr \nba\nzz\n", "", ""},
 	// Dynamically changing RS (regex) between records
 	{`BEGIN { RS="\\.+" } NR==2 { RS="x+" } { print NR, $0 }  # !posix !awk`, "1.2..3xxx4x5", "1 1\n2 2\n3 3\n4 4\n5 5\n", "", ""},
+	// Dynamically changing RS between different kinds of separator
+	{`BEGIN { RS="x" } NR==1 { RS="," } { print NR, $0 }`, "axb,c,d", "1 a\n2 b\n3 c\n4 d\n", "", ""},
+	{`NR==1 { RS="," } { print NR, $0 }`, "a\nb,c,d", "1 a\n2 b\n3 c\n4 d\n", "", ""},
+	{`BEGIN { RS="," } NR==1 { RS="\n" } { print NR, $0 }`, "a,b\nc,d", "1 a\n2 b\n3 c,d\n", "", ""},
+	{`BEGIN { RS="x" } NR==1 { RS="\\.+" } { print NR, $0 }  # !posix`, "axb..c..d", "1 a\n2 b\n3 c\n4 d\n", "", ""},
+	{`BEGIN { RS="\\.+" } NR==1 { RS="x" } { print NR, $0 }  # !posix`, "a..bxcxd", "1 a\n2 b\n3 c\n4 d\n", "", ""},
+	{`NR==1 { RS="" } { print NR ": " $0 }`, "a\nb\n\nc\nd\n", "1: a\n2: b\n3: c\nd\n", "", ""},
+	{`BEGIN { RS="" } NR==1 { RS="\n" } { print NR ": " $0 }`, "a\nb\n\nc\n\n\nd\n", "1: a\nb\n2: c\n3: \n4: \n5: d\n", "", ""},
+	{`BEGIN { RS="\\.+" } NR==1 { RS="" } { print NR ": " $0 }  # !posix`, "a..b\n\nc\nd", "1: a\n2: b\n3: c\nd\n", "", ""},
+	{`BEGIN { RS="" } NR==1 { RS="\\.+" } { print NR ": " $0 }  # !posix`, "a\n\nb..c..d", "1: a\n2: b\n3: c\n4: d\n", "", ""},
+	// Windows line endings are still handled after changing RS to "\n"
+	{`BEGIN { RS="," } NR==1 { RS="\n" } { print NR, length($0) }  # !awk !gawk - they keep the CR`, "a,b\r\nc\r\n", "1 1\n2 1\n3 1\n", "", ""},
 	{`
 # Regression test for https://github.com/benhoyt/goawk/issues/143
 BEGIN { RS=".{9}" }
