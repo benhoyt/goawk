@@ -87,6 +87,12 @@ var errCantOpen = errors.New("can't open file")
 
 // Print a line of output followed by a newline
 func (p *interp) printLine(writer io.Writer, line string) error {
+	if s, ok := writer.(*syncWriter); ok {
+		// Write the whole record under one lock (see syncWriter).
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		writer = s.w
+	}
 	err := writeOutput(writer, line, p.newlineOutputCRLF)
 	if err != nil {
 		return err
@@ -96,6 +102,12 @@ func (p *interp) printLine(writer io.Writer, line string) error {
 
 // Print given arguments followed by a newline (for "print" statement).
 func (p *interp) printArgs(writer io.Writer, args []value) error {
+	if s, ok := writer.(*syncWriter); ok {
+		// Write the whole record under one lock (see syncWriter).
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		writer = s.w
+	}
 	switch p.outputMode {
 	case CSVMode, TSVMode:
 		fields := make([]string, 0, 7) // up to 7 args won't require a heap allocation

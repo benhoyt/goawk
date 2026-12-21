@@ -1857,6 +1857,18 @@ func fakeExec(ctx context.Context, cmdline string, stdin io.Reader, stdout, stde
 	case "cat":
 		_, err := io.Copy(stdout, stdin)
 		return 0, err
+	case "spam":
+		// Like yes | head, but writes each line separately.
+		n, err := strconv.Atoi(arg)
+		if err != nil {
+			return 0, err
+		}
+		for i := 0; i < n; i++ {
+			if _, err := io.WriteString(stdout, "s\n"); err != nil {
+				return 1, nil
+			}
+		}
+		return 0, nil
 	}
 	return 0, fmt.Errorf("%s: not found", name)
 }
@@ -1897,28 +1909,35 @@ func TestExec(t *testing.T) {
 
 // TestPipeConcurrentOutput tests that a command started by print | "cmd" or
 // "cmd" | getline can write to Output and Error while the program also writes
-// to them (run with -race to check).
+// to them (run with -race to check), and that each record the program prints
+// is written whole, not interleaved with the command's output.
 func TestPipeConcurrentOutput(t *testing.T) {
-	src := `BEGIN {
+	const srcFormat = `BEGIN {
+	print "" | "%[1]s"  # writes lines of "s" to Output while we print
 	for (i = 0; i < 1000; i++) {
 		print "piped" | "cat"
-		print "out"
-		print "err" > "/dev/stderr"
+		print "o", "u", "t"
+		print "e", "r", "r" > "/dev/stderr"
 	}
 	close("cat")
 	while (("cat" | getline line) > 0) {
-		print "read"
-		print "err" > "/dev/stderr"
+		print "r", "e", "a", "d"
+		print "e", "r", "r" > "/dev/stderr"
 	}
+	close("%[1]s")
 }`
-	prog, err := parser.ParseProgram([]byte(src), nil)
-	if err != nil {
-		t.Fatalf("error parsing: %v", err)
-	}
 	for _, name := range []string{"Exec", "os/exec"} {
 		t.Run(name, func(t *testing.T) {
 			if name == "os/exec" && runtime.GOOS == "windows" {
 				t.Skip("skipping on Windows: no cat command")
+			}
+			spam := "yes s | head -n 10000"
+			if name == "Exec" {
+				spam = "spam 10000"
+			}
+			prog, err := parser.ParseProgram([]byte(fmt.Sprintf(srcFormat, spam)), nil)
+			if err != nil {
+				t.Fatalf("error parsing: %v", err)
 			}
 			var out bytes.Buffer
 			config := &interp.Config{
@@ -1929,7 +1948,7 @@ func TestPipeConcurrentOutput(t *testing.T) {
 			if name == "Exec" {
 				config.Exec = fakeExec
 			}
-			_, err := interp.ExecProgram(prog, config)
+			_, err = interp.ExecProgram(prog, config)
 			if err != nil {
 				t.Fatalf("error executing: %v", err)
 			}
@@ -1937,7 +1956,7 @@ func TestPipeConcurrentOutput(t *testing.T) {
 			for _, line := range strings.Split(strings.TrimSuffix(normalizeNewlines(out.String()), "\n"), "\n") {
 				counts[line]++
 			}
-			expected := map[string]int{"piped": 1000, "out": 1000, "read": 1000, "err": 2000}
+			expected := map[string]int{"s": 10000, "piped": 1000, "o u t": 1000, "r e a d": 1000, "e r r": 2000}
 			if !reflect.DeepEqual(counts, expected) {
 				t.Fatalf("expected line counts %v, got %v", expected, counts)
 			}

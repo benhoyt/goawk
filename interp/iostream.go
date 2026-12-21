@@ -267,6 +267,10 @@ func newSyncWriter(w io.Writer) io.Writer {
 
 // A syncWriter serializes writes and flushes to a writer.
 //
+// To write a whole record, print locks mu itself and writes to w directly,
+// both so that a command's output can't land in the middle of the record,
+// and because locking for each of a record's fields and separators is slow.
+//
 // It deliberately has no ReadFrom method, even if the underlying writer does
 // (as *bufio.Writer does): io.Copy, which os/exec uses to copy a command's
 // output, would then hold the lock for the whole life of the command.
