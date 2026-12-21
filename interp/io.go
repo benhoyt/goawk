@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -239,6 +240,14 @@ func (p *interp) ctxCanceled() bool {
 
 // shellExec returns the default Config.Exec function, which runs the command
 // line using shellCommand and os/exec.
+//
+// The exit status returned mimics gawk:
+//
+//  1. Returns the exit status of the child process and nil error on normal exit.
+//  2. Returns 256 + signal on unhandled signal exit.
+//  3. Returns 512 + signal on unhandled signal exit which caused a core dump.
+//
+// Any other error (such as failure to start the command) returns -1 and err.
 func shellExec(shellCommand []string) ExecFunc {
 	return func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 		args := append(shellCommand[1:len(shellCommand):len(shellCommand)], cmdline)
@@ -248,10 +257,30 @@ func shellExec(shellCommand []string) ExecFunc {
 		cmd.Stderr = stderr
 		// Ensure stdout/stderr pipes being held open don't keep process running.
 		cmd.WaitDelay = 250 * time.Millisecond
-		if err := cmd.Start(); err != nil {
-			return -1, err
+		err := cmd.Run()
+		if err != nil {
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				// Start error or I/O error copying stdin/stdout/stderr.
+				return -1, err
+			}
+			status, ok := ee.ProcessState.Sys().(syscall.WaitStatus)
+			if !ok {
+				// Maybe not all platforms support WaitStatus?
+				return -1, err
+			}
+			switch {
+			case status.CoreDump():
+				return 512 + int(status.Signal()), nil
+			case status.Signaled():
+				return 256 + int(status.Signal()), nil
+			case status.Exited():
+				return status.ExitStatus(), nil
+			default:
+				return -1, err
+			}
 		}
-		return waitExitCode(cmd)
+		return 0, nil
 	}
 }
 
