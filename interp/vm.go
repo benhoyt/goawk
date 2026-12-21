@@ -1115,7 +1115,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		}
 		cmdline := p.toString(p.peekTop())
 		_ = p.flushAll() // ensure synchronization
-		exitCode, err := p.exec(p.execContext(), cmdline, p.stdin, p.output, p.errorOutput)
+		exitCode, err := p.exec(p.ctx, cmdline, p.stdin, p.output, p.errorOutput)
 		if err != nil {
 			if p.ctxCanceled() {
 				return p.ctx.Err()

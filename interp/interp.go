@@ -440,6 +440,7 @@ func ExecProgram(program *parser.Program, config *Config) (int, error) {
 func newInterp(program *parser.Program) *interp {
 	p := &interp{
 		program:   program,
+		ctx:       context.Background(),
 		functions: program.Compiled.Functions,
 		nums:      program.Compiled.Nums,
 		strs:      program.Compiled.Strs,

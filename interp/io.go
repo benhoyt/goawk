@@ -218,7 +218,7 @@ func (p *interp) getOutputStream(redirect lexer.Token, destValue value) (io.Writ
 			return nil, newError("can't write to pipe due to NoExec")
 		}
 		p.flushOutputAndError() // ensure synchronization
-		run, ctx, stdout, stderr := p.exec, p.execContext(), p.output, p.errorOutput
+		run, ctx, stdout, stderr := p.exec, p.ctx, p.output, p.errorOutput
 		out := newOutCmdStream(func(stdin io.Reader) (int, error) {
 			return run(ctx, name, stdin, stdout, stderr)
 		})
@@ -229,14 +229,6 @@ func (p *interp) getOutputStream(redirect lexer.Token, destValue value) (io.Writ
 		// Should never happen
 		panic(fmt.Sprintf("unexpected redirect type %s", redirect))
 	}
-}
-
-// Returns the context to pass to the Exec function
-func (p *interp) execContext() context.Context {
-	if p.checkCtx {
-		return p.ctx
-	}
-	return context.Background()
 }
 
 // Reports whether the execution context has been cancelled. If so, an error
@@ -306,7 +298,7 @@ func (p *interp) getInputScannerPipe(name string) (*bufio.Scanner, error) {
 		return nil, newError("can't read from pipe due to NoExec")
 	}
 	p.flushOutputAndError() // ensure synchronization
-	run, ctx, stdin, stderr := p.exec, p.execContext(), p.stdin, p.errorOutput
+	run, ctx, stdin, stderr := p.exec, p.ctx, p.stdin, p.errorOutput
 	in := newInCmdStream(func(stdout io.Writer) (int, error) {
 		return run(ctx, name, stdin, stdout, stderr)
 	})
