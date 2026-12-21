@@ -8,10 +8,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"reflect"
 	"sync"
-	"syscall"
 )
 
 const (
@@ -30,41 +28,6 @@ func firstError(errs ...error) error {
 		}
 	}
 	return nil
-}
-
-// Close the cmd and convert the error result into the result returned from goawk builtin functions.
-// A nil error is returned if that error describes a non-zero exit status or an unhandled signal.
-// Any other type of error returns -1 and err.
-//
-// The result mimicks gawk for expected child process errors:
-// 1. Returns the exit status of the child process and nil error on normal process exit.
-// 2. Returns 256 + signal on unhandled signal exit.
-// 3. Returns 512 + signal on unhandled signal exit which caused a core dump.
-func waitExitCode(cmd *exec.Cmd) (int, error) {
-	err := cmd.Wait()
-	if err == nil {
-		return 0, nil
-	}
-	ee, ok := err.(*exec.ExitError)
-	if !ok {
-		// Wait() returned an io error.
-		return -1, err
-	}
-	status, ok := ee.ProcessState.Sys().(syscall.WaitStatus)
-	if !ok {
-		// Maybe not all platforms support WaitStatus?
-		return -1, err
-	}
-	switch {
-	case status.CoreDump():
-		return 512 + int(status.Signal()), nil
-	case status.Signaled():
-		return 256 + int(status.Signal()), nil
-	case status.Exited():
-		return status.ExitStatus(), nil
-	default:
-		return -1, err
-	}
 }
 
 type inputStream interface {
