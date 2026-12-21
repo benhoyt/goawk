@@ -5,6 +5,7 @@ package interp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -216,15 +217,11 @@ func (p *interp) getOutputStream(redirect lexer.Token, destValue value) (io.Writ
 		if p.noExec {
 			return nil, newError("can't write to pipe due to NoExec")
 		}
-		cmd := p.execShell(name)
-		cmd.Stdout = p.output
-		cmd.Stderr = p.errorOutput
 		p.flushOutputAndError() // ensure synchronization
-		out, err := newOutCmdStream(cmd)
-		if err != nil {
-			p.printErrorf("%s\n", err)
-			out = newOutNullStream()
-		}
+		run, ctx, stdout, stderr := p.exec, p.execContext(), p.output, p.errorOutput
+		out := newOutCmdStream(func(stdin io.Reader) (int, error) {
+			return run(ctx, name, stdin, stdout, stderr)
+		})
 		p.outputStreams[name] = out
 		return out, nil
 
@@ -234,21 +231,30 @@ func (p *interp) getOutputStream(redirect lexer.Token, destValue value) (io.Writ
 	}
 }
 
-// Executes code using configured system shell
-func (p *interp) execShell(code string) *exec.Cmd {
-	executable := p.shellCommand[0]
-	args := p.shellCommand[1:]
-	args = append(args, code)
-
-	var cmd *exec.Cmd
+// Returns the context to pass to the Exec function
+func (p *interp) execContext() context.Context {
 	if p.checkCtx {
-		cmd = exec.CommandContext(p.ctx, executable, args...)
-	} else {
-		cmd = exec.Command(executable, args...)
+		return p.ctx
 	}
-	// Ensure stdout/stderr pipes being held open don't keep process running.
-	cmd.WaitDelay = 250 * time.Millisecond
-	return cmd
+	return context.Background()
+}
+
+// shellExec returns the default Config.Exec function, which runs the command
+// line using shellCommand and os/exec.
+func shellExec(shellCommand []string) ExecFunc {
+	return func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+		args := append(shellCommand[1:len(shellCommand):len(shellCommand)], cmdline)
+		cmd := exec.CommandContext(ctx, shellCommand[0], args...)
+		cmd.Stdin = stdin
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		// Ensure stdout/stderr pipes being held open don't keep process running.
+		cmd.WaitDelay = 250 * time.Millisecond
+		if err := cmd.Start(); err != nil {
+			return -1, err
+		}
+		return waitExitCode(cmd)
+	}
 }
 
 // Get input Scanner to use for "getline" based on file name
@@ -293,16 +299,11 @@ func (p *interp) getInputScannerPipe(name string) (*bufio.Scanner, error) {
 	if p.noExec {
 		return nil, newError("can't read from pipe due to NoExec")
 	}
-	cmd := p.execShell(name)
-	cmd.Stdin = p.stdin
-	cmd.Stderr = p.errorOutput
 	p.flushOutputAndError() // ensure synchronization
-	in, err := newInCmdStream(cmd)
-	if err != nil {
-		p.printErrorf("%s\n", err)
-		return bufio.NewScanner(strings.NewReader("")), nil
-	}
-
+	run, ctx, stdin, stderr := p.exec, p.execContext(), p.stdin, p.errorOutput
+	in := newInCmdStream(func(stdout io.Writer) (int, error) {
+		return run(ctx, name, stdin, stdout, stderr)
+	})
 	scanner := p.newScanner(in, make([]byte, inputBufSize))
 	p.inputStreams[name] = in
 	p.scanners[name] = scanner
@@ -928,11 +929,18 @@ func (p *interp) closeAll() {
 	if prevInput, ok := p.input.(io.Closer); ok {
 		_ = prevInput.Close()
 	}
-	for _, r := range p.inputStreams {
-		_ = r.Close()
+	for name, r := range p.inputStreams {
+		err := r.Close()
+		if _, ok := r.(*inCmdStream); ok && err != nil {
+			// Otherwise a command that couldn't run would fail silently.
+			p.printErrorf("error closing %q: %v\n", name, err)
+		}
 	}
-	for _, w := range p.outputStreams {
-		_ = w.Close()
+	for name, w := range p.outputStreams {
+		err := w.Close()
+		if _, ok := w.(*outCmdStream); ok && err != nil {
+			p.printErrorf("error closing %q: %v\n", name, err)
+		}
 	}
 	if f, ok := p.output.(flusher); ok {
 		_ = f.Flush()
