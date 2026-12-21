@@ -1919,6 +1919,40 @@ func TestExecContext(t *testing.T) {
 	}
 }
 
+func TestExecCancel(t *testing.T) {
+	for _, src := range []string{
+		`BEGIN { "c" | getline }`,
+		`BEGIN { "c" | getline; close("c") }`,
+		`BEGIN { print "x" | "c" }`,
+		`BEGIN { print "x" | "c"; close("c") }`,
+	} {
+		t.Run(src, func(t *testing.T) {
+			prog, err := parser.ParseProgram([]byte(src), nil)
+			if err != nil {
+				t.Fatalf("error parsing: %v", err)
+			}
+			interpreter, err := interp.New(prog)
+			if err != nil {
+				t.Fatalf("error creating interpreter: %v", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var stderr bytes.Buffer
+			_, _ = interpreter.ExecuteContext(ctx, &interp.Config{
+				Output: io.Discard,
+				Error:  &stderr,
+				Exec: func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+					cancel()
+					return 0, ctx.Err()
+				},
+			})
+			if stderr.Len() != 0 {
+				t.Fatalf("expected no error output, got %q", stderr.String())
+			}
+		})
+	}
+}
+
 // TestStderrOutput tests programs that write to stderr as well as stdout
 // (interpTests compares stdout only, and testGoAWK merges the two streams).
 func TestStderrOutput(t *testing.T) {

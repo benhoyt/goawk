@@ -945,7 +945,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			err = stream.Close()
 			code = stream.ExitCode()
 		}
-		if err != nil {
+		if err != nil && !p.ctxCanceled() {
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 		p.replaceTop(num(float64(code)))
@@ -1117,7 +1117,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 		_ = p.flushAll() // ensure synchronization
 		exitCode, err := p.exec(p.execContext(), cmdline, p.stdin, p.output, p.errorOutput)
 		if err != nil {
-			if p.checkCtx && p.ctx.Err() != nil {
+			if p.ctxCanceled() {
 				return p.ctx.Err()
 			}
 			p.printErrorf("%v\n", err)

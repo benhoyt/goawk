@@ -239,6 +239,12 @@ func (p *interp) execContext() context.Context {
 	return context.Background()
 }
 
+// Reports whether the execution context has been cancelled. If so, an error
+// from a command is most likely due to the cancellation, so isn't printed.
+func (p *interp) ctxCanceled() bool {
+	return p.checkCtx && p.ctx.Err() != nil
+}
+
 // shellExec returns the default Config.Exec function, which runs the command
 // line using shellCommand and os/exec.
 func shellExec(shellCommand []string) ExecFunc {
@@ -931,14 +937,14 @@ func (p *interp) closeAll() {
 	}
 	for name, r := range p.inputStreams {
 		err := r.Close()
-		if _, ok := r.(*inCmdStream); ok && err != nil {
+		if _, ok := r.(*inCmdStream); ok && err != nil && !p.ctxCanceled() {
 			// Otherwise a command that couldn't run would fail silently.
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 	}
 	for name, w := range p.outputStreams {
 		err := w.Close()
-		if _, ok := w.(*outCmdStream); ok && err != nil {
+		if _, ok := w.(*outCmdStream); ok && err != nil && !p.ctxCanceled() {
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 	}
