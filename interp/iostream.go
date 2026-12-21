@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"reflect"
+	"sync"
 	"syscall"
 )
 
@@ -229,4 +231,67 @@ func (s *inCmdStream) Close() error {
 
 func (s *inCmdStream) ExitCode() int {
 	return s.exitCode
+}
+
+// syncWriters returns versions of output and errorOutput that are safe for
+// concurrent use. If they are the same writer, they share one lock. It is
+// safe to call again on its results.
+func syncWriters(output, errorOutput io.Writer) (io.Writer, io.Writer) {
+	syncOutput := newSyncWriter(output)
+	if sameWriter(output, errorOutput) {
+		return syncOutput, syncOutput
+	}
+	return syncOutput, newSyncWriter(errorOutput)
+}
+
+// sameWriter reports whether a and b are the same pointer (other writers
+// may not be comparable).
+func sameWriter(a, b io.Writer) bool {
+	t := reflect.TypeOf(a)
+	return t != nil && t.Kind() == reflect.Pointer && t == reflect.TypeOf(b) && a == b
+}
+
+func newSyncWriter(w io.Writer) io.Writer {
+	switch w.(type) {
+	case *syncWriter:
+		return w
+	case *os.File:
+		// Writes to an *os.File are already safe for concurrent use, and
+		// os/exec gives the file itself to a child process, so that it
+		// sees the real stdout (a terminal, say) rather than a pipe.
+		return w
+	default:
+		return &syncWriter{w: w}
+	}
+}
+
+// A syncWriter serializes writes and flushes to a writer.
+//
+// It deliberately has no ReadFrom method, even if the underlying writer does
+// (as *bufio.Writer does): io.Copy, which os/exec uses to copy a command's
+// output, would then hold the lock for the whole life of the command.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+func (s *syncWriter) WriteString(str string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return io.WriteString(s.w, str)
+}
+
+func (s *syncWriter) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.w.(flusher); ok {
+		return f.Flush()
+	}
+	return nil
 }

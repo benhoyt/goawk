@@ -218,6 +218,7 @@ func (p *interp) getOutputStream(redirect lexer.Token, destValue value) (io.Writ
 			return nil, newError("can't write to pipe due to NoExec")
 		}
 		p.flushOutputAndError() // ensure synchronization
+		p.syncOutputs()
 		run, ctx, stdout, stderr := p.exec, p.ctx, p.output, p.errorOutput
 		out := newOutCmdStream(func(stdin io.Reader) (int, error) {
 			return run(ctx, name, stdin, stdout, stderr)
@@ -229,6 +230,14 @@ func (p *interp) getOutputStream(redirect lexer.Token, destValue value) (io.Writ
 		// Should never happen
 		panic(fmt.Sprintf("unexpected redirect type %s", redirect))
 	}
+}
+
+// Makes stdout and stderr safe for concurrent use, before starting a command
+// that runs in its own goroutine and may write to them while the program
+// also does. This is done only when needed, as locking on every write slows
+// down print.
+func (p *interp) syncOutputs() {
+	p.output, p.errorOutput = syncWriters(p.output, p.errorOutput)
 }
 
 // Reports whether the execution context has been cancelled. If so, an error
@@ -298,6 +307,7 @@ func (p *interp) getInputScannerPipe(name string) (*bufio.Scanner, error) {
 		return nil, newError("can't read from pipe due to NoExec")
 	}
 	p.flushOutputAndError() // ensure synchronization
+	p.syncOutputs()
 	run, ctx, stdin, stderr := p.exec, p.ctx, p.stdin, p.errorOutput
 	in := newInCmdStream(func(stdout io.Writer) (int, error) {
 		return run(ctx, name, stdin, stdout, stderr)

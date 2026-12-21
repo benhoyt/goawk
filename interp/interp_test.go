@@ -18,7 +18,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -1334,26 +1333,6 @@ func TestInterp(t *testing.T) {
 	_ = os.Remove("out")
 }
 
-// Version of bytes.Buffer that's safe for concurrent writes. This
-// makes certain tests that write to Output and Error at once (due
-// to os/exec) work correctly.
-type concurrentBuffer struct {
-	buffer bytes.Buffer
-	mutex  sync.Mutex
-}
-
-func (b *concurrentBuffer) Write(data []byte) (int, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buffer.Write(data)
-}
-
-func (b *concurrentBuffer) String() string {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buffer.String()
-}
-
 func testGoAWKBase(
 	t *testing.T, src, in, out, errStr string,
 	funcs map[string]any,
@@ -1380,7 +1359,7 @@ func testGoAWKBase(
 		t.Fatalf("disassembler returned an error: %v", err)
 	}
 
-	outBuf := &concurrentBuffer{}
+	outBuf := &bytes.Buffer{}
 	config := &interp.Config{
 		Stdin:  strings.NewReader(in),
 		Output: outBuf,
@@ -1875,6 +1854,9 @@ func fakeExec(ctx context.Context, cmdline string, stdin io.Reader, stdout, stde
 		return strconv.Atoi(arg)
 	case "ctx":
 		return ctx.Value(execKey{}).(int), nil
+	case "cat":
+		_, err := io.Copy(stdout, stdin)
+		return 0, err
 	}
 	return 0, fmt.Errorf("%s: not found", name)
 }
@@ -1909,6 +1891,56 @@ func TestExec(t *testing.T) {
 			testGoAWK(t, test.src, test.in, test.out, "", nil, func(config *interp.Config) {
 				config.Exec = fakeExec
 			})
+		})
+	}
+}
+
+// TestPipeConcurrentOutput tests that a command started by print | "cmd" or
+// "cmd" | getline can write to Output and Error while the program also writes
+// to them (run with -race to check).
+func TestPipeConcurrentOutput(t *testing.T) {
+	src := `BEGIN {
+	for (i = 0; i < 1000; i++) {
+		print "piped" | "cat"
+		print "out"
+		print "err" > "/dev/stderr"
+	}
+	close("cat")
+	while (("cat" | getline line) > 0) {
+		print "read"
+		print "err" > "/dev/stderr"
+	}
+}`
+	prog, err := parser.ParseProgram([]byte(src), nil)
+	if err != nil {
+		t.Fatalf("error parsing: %v", err)
+	}
+	for _, name := range []string{"Exec", "os/exec"} {
+		t.Run(name, func(t *testing.T) {
+			if name == "os/exec" && runtime.GOOS == "windows" {
+				t.Skip("skipping on Windows: no cat command")
+			}
+			var out bytes.Buffer
+			config := &interp.Config{
+				Stdin:  strings.NewReader(strings.Repeat("x\n", 1000)),
+				Output: &out,
+				Error:  &out,
+			}
+			if name == "Exec" {
+				config.Exec = fakeExec
+			}
+			_, err := interp.ExecProgram(prog, config)
+			if err != nil {
+				t.Fatalf("error executing: %v", err)
+			}
+			counts := make(map[string]int)
+			for _, line := range strings.Split(strings.TrimSuffix(normalizeNewlines(out.String()), "\n"), "\n") {
+				counts[line]++
+			}
+			expected := map[string]int{"piped": 1000, "out": 1000, "read": 1000, "err": 2000}
+			if !reflect.DeepEqual(counts, expected) {
+				t.Fatalf("expected line counts %v, got %v", expected, counts)
+			}
 		})
 	}
 }
@@ -1992,7 +2024,7 @@ func TestStderrOutput(t *testing.T) {
 			if err != nil {
 				t.Fatalf("error parsing: %v", err)
 			}
-			var outBuf, errBuf concurrentBuffer
+			var outBuf, errBuf bytes.Buffer
 			_, err = interp.ExecProgram(prog, &interp.Config{
 				Output: &outBuf,
 				Error:  &errBuf,
@@ -2048,7 +2080,7 @@ func TestSystemCommandNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("error parsing: %v", err)
 	}
-	outBuf := &concurrentBuffer{}
+	outBuf := &bytes.Buffer{}
 	config := &interp.Config{
 		Output: outBuf,
 		Error:  outBuf,
@@ -2057,7 +2089,7 @@ func TestSystemCommandNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	got := outBuf.buffer.String()
+	got := outBuf.String()
 	if !strings.Contains(got, "foobar3982") || !(strings.Contains(got, "not found") || strings.Contains(got, "denied")) {
 		t.Fatalf(`expected output to contain "foobar3982" and "not found" or "denied", got %q`, got)
 	}
@@ -2549,7 +2581,7 @@ func TestMultiRead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("error parsing program: %v", err)
 			}
-			outBuf := &concurrentBuffer{}
+			outBuf := &bytes.Buffer{}
 			config := &interp.Config{
 				Stdin:  &sliceReader{reads: test.reads},
 				Output: outBuf,

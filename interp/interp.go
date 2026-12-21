@@ -268,8 +268,9 @@ type Config struct {
 	//
 	// For system(), Exec runs before the program continues. For the two
 	// pipe forms, Exec runs in its own goroutine, with stdin or stdout
-	// connected to the program by a pipe. If the program closes the pipe
-	// first, the command's reads or writes on it fail.
+	// connected to the program by a pipe. Its stdout and stderr are safe to
+	// write to while the program also writes to them. If the program closes
+	// the pipe first, the command's reads or writes on it fail.
 	Exec ExecFunc
 
 	// List of name-value pairs to be assigned to the ENVIRON special
