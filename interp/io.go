@@ -922,21 +922,20 @@ func writeOutput(w io.Writer, s string, crlfNewline bool) error {
 	return err
 }
 
-// Close all streams and so on (after program execution).
-func (p *interp) closeAll() {
+// Close all streams and so on (after program execution). Errors closing
+// streams are printed, like close() does, unless quiet is true.
+func (p *interp) closeAll(quiet bool) {
 	if prevInput, ok := p.input.(io.Closer); ok {
 		_ = prevInput.Close()
 	}
 	for name, r := range p.inputStreams {
-		err := r.Close()
-		if _, ok := r.(*inCmdStream); ok && err != nil && !p.ctxCanceled() {
-			// Otherwise a command that couldn't run would fail silently.
+		// Check ctxCanceled after Close, as the command may only finish then.
+		if err := r.Close(); err != nil && !quiet && !p.ctxCanceled() {
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 	}
 	for name, w := range p.outputStreams {
-		err := w.Close()
-		if _, ok := w.(*outCmdStream); ok && err != nil && !p.ctxCanceled() {
+		if err := w.Close(); err != nil && !quiet && !p.ctxCanceled() {
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 	}
