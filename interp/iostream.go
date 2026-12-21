@@ -151,15 +151,15 @@ func (s *outCmdStream) Close() error {
 		return errDoubleClose
 	}
 	s.closed = true
-	flushErr := s.Writer.Flush()
-	if errors.Is(flushErr, syscall.EPIPE) || errors.Is(flushErr, io.ErrClosedPipe) {
-		// The command returned without reading all of its input.
-		flushErr = nil
-	}
+	// The read end of the pipe is only closed once the command returns, so
+	// flushing fails only if it returned without reading all of its input.
+	// That's not an error (and the error differs by OS, such as EPIPE on Unix
+	// and ERROR_NO_DATA on Windows).
+	_ = s.Writer.Flush()
 	closeErr := s.closer.Close()
 	res := <-s.result
 	s.exitCode = res.exitCode
-	return firstError(res.err, flushErr, closeErr)
+	return firstError(res.err, closeErr)
 }
 
 func (s *outCmdStream) ExitCode() int {

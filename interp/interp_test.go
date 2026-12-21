@@ -1917,8 +1917,8 @@ func TestExecContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("error executing: %v", err)
 	}
-	if out.String() != "7\n" {
-		t.Fatalf("expected %q, got %q", "7\n", out.String())
+	if got := normalizeNewlines(out.String()); got != "7\n" {
+		t.Fatalf("expected %q, got %q", "7\n", got)
 	}
 }
 
