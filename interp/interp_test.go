@@ -3,6 +3,7 @@ package interp_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"errors"
 	"flag"
@@ -1049,6 +1050,10 @@ BEGIN { x[1]=3; f5(x); print x[1] }
 	{`BEGIN { print >"out"; close("out"); getline <"out"; print >"out" }  # !awk !gawk`, "", "", "can't write to reader stream", ""},
 	{`BEGIN { print >"out"; close("out"); getline <"out"; print |"out" }  # !awk !gawk`, "", "", "can't write to reader stream", ""},
 
+	// Errors closing a file are reported, even when the write only fails at the final flush
+	{`BEGIN { print "x" >"/dev/full" }  # !windows !darwin`, "", "error closing \"/dev/full\": write /dev/full: no space left on device\n", "", "No space left on device"},
+	{`BEGIN { print "x" >"/dev/full"; close("/dev/full") }  # !windows !darwin`, "", "error closing \"/dev/full\": write /dev/full: no space left on device\n", "", "No space left on device"},
+
 	// The value of close() on a pipe emulates gawk behavior. Results are identical for both
 	// input and output. Windows does not do POSIX signals. Windows gawk uses cmd.exe, not sh.exe.
 	{`BEGIN { cmd="read FOO; exit 9"; print "" |cmd; print close(cmd) } # !awk !posix !windows-gawk`, "", "9\n", "", ""},
@@ -1245,16 +1250,15 @@ func TestInterp(t *testing.T) {
 			testName = testName[:70]
 		}
 		flags := test.Flags()
-		var skipWindows bool
-		if f, ok := flags["windows"]; !f && ok && runtime.GOOS == "windows" {
-			skipWindows = true
-		}
+		// "!windows", "!darwin", and so on skip the test on that OS
+		f, ok := flags[runtime.GOOS]
+		skipOS := !f && ok
 
 		// Run it through external awk program first
 		if awkExe != "" {
 			runAWK := func(t *testing.T, posix bool) {
-				if skipWindows {
-					t.Skip("skipping windows")
+				if skipOS {
+					t.Skipf("skipping on %s", runtime.GOOS)
 				}
 
 				var f, ok bool
@@ -1321,8 +1325,8 @@ func TestInterp(t *testing.T) {
 
 		// Then test it in GoAWK
 		t.Run(testName, func(t *testing.T) {
-			if skipWindows {
-				t.Skip("skipping windows")
+			if skipOS {
+				t.Skipf("skipping on %s", runtime.GOOS)
 			}
 			testGoAWK(t, test.src, test.in, test.out, test.err, nil, nil)
 		})
@@ -1840,6 +1844,129 @@ func TestShellCommand(t *testing.T) {
 			func(config *interp.Config) {
 				config.ShellCommand = []string{"foobar3982"}
 			})
+	}
+}
+
+// fakeExec is a Config.Exec that runs a few made-up commands without a shell.
+func fakeExec(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	name, arg, _ := strings.Cut(cmdline, " ")
+	switch name {
+	case "echo":
+		_, err := fmt.Fprintln(stdout, arg)
+		return 0, err
+	case "warn":
+		_, err := fmt.Fprintln(stderr, arg)
+		return 0, err
+	case "upper":
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return 0, err
+		}
+		_, err = io.WriteString(stdout, strings.ToUpper(string(b)))
+		return 0, err
+	case "yes":
+		for i := 0; i < 1000000; i++ {
+			if _, err := io.WriteString(stdout, "y\n"); err != nil {
+				return 1, nil
+			}
+		}
+		return 0, nil
+	case "exit":
+		return strconv.Atoi(arg)
+	case "ctx":
+		return ctx.Value(execKey{}).(int), nil
+	}
+	return 0, fmt.Errorf("%s: not found", name)
+}
+
+type execKey struct{}
+
+func TestExec(t *testing.T) {
+	tests := []struct {
+		src string
+		in  string
+		out string
+	}{
+		{`BEGIN { print system("echo foo") }`, "", "foo\n0\n"},
+		{`BEGIN { print system("exit 3") }`, "", "3\n"},
+		{`BEGIN { print system("warn oops") }`, "", "oops\n0\n"},
+		{`BEGIN { system("upper") }`, "abc\n", "ABC\n"},
+		{`BEGIN { print system("nope") }`, "", "nope: not found\n-1\n"},
+		{`BEGIN { printf "x"; system("echo y") }`, "", "xy\n"},
+		{`BEGIN { "echo foo" | getline x; print x; print close("echo foo") }`, "", "foo\n0\n"},
+		{`BEGIN { while (("echo a b" | getline) > 0) n++; print n, $2 }`, "", "1 b\n"},
+		{`BEGIN { "exit 4" | getline; print close("exit 4") }`, "", "4\n"},
+		{`BEGIN { "yes" | getline x; print x; print close("yes") }`, "", "y\n1\n"},
+		{`BEGIN { print ("nope" | getline); print close("nope") }`, "", "0\nerror closing \"nope\": nope: not found\n-1\n"},
+		{`BEGIN { print "a" | "upper"; print "b" | "upper"; print close("upper") }`, "", "A\nB\n0\n"},
+		{`BEGIN { print "a" | "exit 5"; print close("exit 5") }`, "", "5\n"},
+		{`BEGIN { print "x" | "upper" }`, "", "X\n"},
+		{`BEGIN { print "x" | "nope" }`, "", "error closing \"nope\": nope: not found\n"},
+		{`BEGIN { "nope" | getline; print "end" }`, "", "end\nerror closing \"nope\": nope: not found\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.src, func(t *testing.T) {
+			testGoAWK(t, test.src, test.in, test.out, "", nil, func(config *interp.Config) {
+				config.Exec = fakeExec
+			})
+		})
+	}
+}
+
+func TestExecContext(t *testing.T) {
+	prog, err := parser.ParseProgram([]byte(`BEGIN { print system("ctx") }`), nil)
+	if err != nil {
+		t.Fatalf("error parsing: %v", err)
+	}
+	interpreter, err := interp.New(prog)
+	if err != nil {
+		t.Fatalf("error creating interpreter: %v", err)
+	}
+	var out bytes.Buffer
+	ctx := context.WithValue(context.Background(), execKey{}, 7)
+	_, err = interpreter.ExecuteContext(ctx, &interp.Config{
+		Output: &out,
+		Exec:   fakeExec,
+	})
+	if err != nil {
+		t.Fatalf("error executing: %v", err)
+	}
+	if got := normalizeNewlines(out.String()); got != "7\n" {
+		t.Fatalf("expected %q, got %q", "7\n", got)
+	}
+}
+
+func TestExecCancel(t *testing.T) {
+	for _, src := range []string{
+		`BEGIN { "c" | getline }`,
+		`BEGIN { "c" | getline; close("c") }`,
+		`BEGIN { print "x" | "c" }`,
+		`BEGIN { print "x" | "c"; close("c") }`,
+	} {
+		t.Run(src, func(t *testing.T) {
+			prog, err := parser.ParseProgram([]byte(src), nil)
+			if err != nil {
+				t.Fatalf("error parsing: %v", err)
+			}
+			interpreter, err := interp.New(prog)
+			if err != nil {
+				t.Fatalf("error creating interpreter: %v", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var stderr bytes.Buffer
+			_, _ = interpreter.ExecuteContext(ctx, &interp.Config{
+				Output: io.Discard,
+				Error:  &stderr,
+				Exec: func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+					cancel()
+					return 0, ctx.Err()
+				},
+			})
+			if stderr.Len() != 0 {
+				t.Fatalf("expected no error output, got %q", stderr.String())
+			}
+		})
 	}
 }
 

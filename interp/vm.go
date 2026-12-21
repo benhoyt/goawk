@@ -945,7 +945,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			err = stream.Close()
 			code = stream.ExitCode()
 		}
-		if err != nil {
+		if err != nil && !p.ctxCanceled() {
 			p.printErrorf("error closing %q: %v\n", name, err)
 		}
 		p.replaceTop(num(float64(code)))
@@ -1111,24 +1111,14 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			return newError("can't call system() due to NoExec")
 		}
 		cmdline := p.toString(p.peekTop())
-		cmd := p.execShell(cmdline)
-		cmd.Stdin = p.stdin
-		cmd.Stdout = p.output
-		cmd.Stderr = p.errorOutput
 		_ = p.flushAll() // ensure synchronization
-		err := cmd.Start()
+		exitCode, err := p.exec(p.ctx, cmdline, p.stdin, p.output, p.errorOutput)
 		if err != nil {
-			// Could not start the shell so skip waiting on it.
-			p.printErrorf("%v\n", err)
-			p.replaceTop(num(-1.0))
-			return nil
-		}
-		exitCode, err := waitExitCode(cmd)
-		if err != nil {
-			if p.checkCtx && p.ctx.Err() != nil {
+			if p.ctxCanceled() {
 				return p.ctx.Err()
 			}
 			p.printErrorf("%v\n", err)
+			exitCode = -1
 		}
 		p.replaceTop(num(float64(exitCode)))
 

@@ -84,7 +84,7 @@ type interp struct {
 	noExec        bool
 	noFileWrites  bool
 	noFileReads   bool
-	shellCommand  []string
+	exec          ExecFunc
 	csvOutput     *bufio.Writer
 	noArgVars     bool
 	splitBuffer   []byte
@@ -260,8 +260,17 @@ type Config struct {
 	NoFileReads  bool
 
 	// Exec args used to run system shell. Typically, this will
-	// be {"/bin/sh", "-c"}
+	// be {"/bin/sh", "-c"}. Not used if Exec is set.
 	ShellCommand []string
+
+	// Exec, if set, runs the shell command line for system(), "cmd"|getline
+	// and print|"cmd". The default runs ShellCommand using os/exec.
+	//
+	// For system(), Exec runs before the program continues. For the two
+	// pipe forms, Exec runs in its own goroutine, with stdin or stdout
+	// connected to the program by a pipe. If the program closes the pipe
+	// first, the command's reads or writes on it fail.
+	Exec ExecFunc
 
 	// List of name-value pairs to be assigned to the ENVIRON special
 	// array, for example []string{"USER", "bob", "HOME", "/home/bob"}.
@@ -348,6 +357,16 @@ type Config struct {
 	FileSystem fs.FS
 }
 
+// ExecFunc is the type of function for [Config.Exec]. It should run the shell
+// cmdline with the given stdin, stdout, and stderr, and should return when
+// ctx is done.
+//
+// It returns the exit status of the command, which system() and close()
+// return (use 256 plus the signal number for a command killed by a signal). A
+// non-nil error means the command could not run: GoAWK prints the error, and
+// the status is -1.
+type ExecFunc func(ctx context.Context, cmdline string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+
 // WriteFS is an interface extension for an [fs.FS] assigned to [Config.FileSystem].
 // If the filesystem implements WriteFS, output redirection is allowed: print >"f"
 // uses Create and print >>"f" uses Append.
@@ -421,6 +440,7 @@ func ExecProgram(program *parser.Program, config *Config) (int, error) {
 func newInterp(program *parser.Program) *interp {
 	p := &interp{
 		program:   program,
+		ctx:       context.Background(),
 		functions: program.Compiled.Functions,
 		nums:      program.Compiled.Nums,
 		strs:      program.Compiled.Strs,
@@ -568,11 +588,14 @@ func (p *interp) setExecuteConfig(config *Config) error {
 		}
 	}
 
-	// Set up system shell command
-	if len(config.ShellCommand) != 0 {
-		p.shellCommand = config.ShellCommand
-	} else {
-		p.shellCommand = defaultShellCommand
+	// Set up the shell command runner
+	switch {
+	case config.Exec != nil:
+		p.exec = config.Exec
+	case len(config.ShellCommand) != 0:
+		p.exec = shellExec(config.ShellCommand)
+	default:
+		p.exec = shellExec(defaultShellCommand)
 	}
 
 	// Set up I/O structures
@@ -639,11 +662,12 @@ func validCSVSeparator(r rune) bool {
 	return r != 0 && r != '"' && r != '\r' && r != '\n' && utf8.ValidRune(r) && r != utf8.RuneError
 }
 
-func (p *interp) executeAll() (int, error) {
-	defer p.closeAll()
+func (p *interp) executeAll() (status int, err error) {
+	// If the program is already failing, that error is the one to report.
+	defer func() { p.closeAll(err != nil) }()
 
 	// Execute the program: BEGIN, then pattern/actions, then END
-	err := p.execute(p.program.Compiled.Begin)
+	err = p.execute(p.program.Compiled.Begin)
 	if err != nil && err != errExit {
 		if p.checkCtx {
 			ctxErr := p.checkContextNow()

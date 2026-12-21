@@ -52,6 +52,8 @@ func New(program *parser.Program) (*Interpreter, error) {
 func (p *Interpreter) Execute(config *Config) (int, error) {
 	p.interp.resetCore()
 	p.interp.checkCtx = false
+	p.interp.ctx = context.Background()
+	p.interp.ctxDone = nil
 
 	err := p.interp.setExecuteConfig(config)
 	if err != nil {

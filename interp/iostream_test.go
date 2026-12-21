@@ -1,9 +1,10 @@
 package interp
 
 import (
+	"context"
 	"errors"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -31,26 +32,19 @@ func TestStreamDoubleClose(t *testing.T) {
 		checkDoubleClose(t, out)
 	})
 	t.Run("InCmd", func(t *testing.T) {
-		cmd := execDefaultShell("echo close me")
-		in, err := newInCmdStream(cmd)
-		if err != nil {
-			t.Fatal(err)
-		}
+		defaultExec := shellExec(defaultShellCommand)
+		in := newInCmdStream(func(stdout io.Writer) (int, error) {
+			return defaultExec(context.Background(), "echo close me", nil, stdout, nil)
+		})
 		checkDoubleClose(t, in)
 	})
 	t.Run("OutCmd", func(t *testing.T) {
-		cmd := execDefaultShell("echo close me")
-		out, err := newOutCmdStream(cmd)
-		if err != nil {
-			t.Fatal(err)
-		}
+		defaultExec := shellExec(defaultShellCommand)
+		out := newOutCmdStream(func(stdin io.Reader) (int, error) {
+			return defaultExec(context.Background(), "echo close me", stdin, io.Discard, nil)
+		})
 		checkDoubleClose(t, out)
 	})
-}
-
-func execDefaultShell(scriptlet string) *exec.Cmd {
-	cmdline := append(defaultShellCommand, scriptlet)
-	return exec.Command(cmdline[0], cmdline[1:]...)
 }
 
 type streamCloser interface {
