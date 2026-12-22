@@ -488,8 +488,15 @@ func appendG(dst []byte, n float64, prec int, hash bool) []byte {
 	} else if prec == 0 {
 		prec = 1
 	}
+	if !hash {
+		// strconv's 'g' follows C's rules, including removing trailing zeros.
+		return strconv.AppendFloat(dst, n, 'g', prec, 64)
+	}
+
+	// The alternate form keeps trailing zeros, which strconv's 'g' removes,
+	// so choose between %e and %f ourselves. The exponent is the one %e
+	// gives with this precision (after rounding).
 	start := len(dst)
-	// The exponent is the one %e gives with this precision (after rounding).
 	dst = strconv.AppendFloat(dst, n, 'e', prec-1, 64)
 	e := len(dst) - 4 // exponent is "e+dd" or (if 3 digits) "e+ddd"
 	if dst[e] != 'e' {
@@ -503,33 +510,9 @@ func appendG(dst []byte, n float64, prec int, hash bool) []byte {
 		exp = -exp
 	}
 	if exp < -4 || exp >= prec {
-		if !hash {
-			end := trimZeros(dst[start:e]) + start
-			dst = append(dst[:end], dst[e:]...)
-		}
 		return dst
 	}
-	dst = strconv.AppendFloat(dst[:start], n, 'f', prec-1-exp, 64)
-	if !hash {
-		dst = dst[:start+trimZeros(dst[start:])]
-	}
-	return dst
-}
-
-// Return the length of the number in b without trailing zeros after its
-// decimal point (and without the decimal point if that's all that's left).
-func trimZeros(b []byte) int {
-	if bytes.IndexByte(b, '.') < 0 {
-		return len(b)
-	}
-	n := len(b)
-	for b[n-1] == '0' {
-		n--
-	}
-	if b[n-1] == '.' {
-		n--
-	}
-	return n
+	return strconv.AppendFloat(dst[:start], n, 'f', prec-1-exp, 64)
 }
 
 // Append an infinity or nan like C's printf does: "inf", "-inf", or "nan"
