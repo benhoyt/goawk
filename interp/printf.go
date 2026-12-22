@@ -528,14 +528,17 @@ func appendNonFinite(dst []byte, n float64, spec fmtSpec) []byte {
 	case spec.space:
 		dst = append(dst, ' ')
 	}
-	s := "inf"
-	if math.IsNaN(n) {
-		s = "nan"
+	caps := strings.IndexByte("EFGAX", spec.verb) >= 0 // upper-case verb
+	switch {
+	case math.IsNaN(n) && caps:
+		dst = append(dst, "NAN"...)
+	case math.IsNaN(n):
+		dst = append(dst, "nan"...)
+	case caps:
+		dst = append(dst, "INF"...)
+	default:
+		dst = append(dst, "inf"...)
 	}
-	if strings.IndexByte("EFGAX", spec.verb) >= 0 {
-		s = strings.ToUpper(s)
-	}
-	dst = append(dst, s...)
 	return pad(dst, start, start, len(dst)-start, spec, false)
 }
 
