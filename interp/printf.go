@@ -4,7 +4,7 @@
 // We don't use Go's fmt package for this, because its verbs differ from C's
 // in enough small ways (%c, %u, %i, the default %g precision, the "#" and
 // "0" flags, negative precisions, inf and nan, exponent digits for %a...)
-// that adapting it was more code than doing the job directly. The digits
+// that adapting it was more fragile than doing the job directly. Float digits
 // themselves come from strconv, which does the hard part: correctly rounded
 // floating-point conversion.
 
