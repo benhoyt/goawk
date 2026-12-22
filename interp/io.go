@@ -829,6 +829,19 @@ func splitOnRegex(fields []string, line string, re *regexp.Regexp) []string {
 	return fields
 }
 
+// Splits on a single byte, appending each field to fields and returning
+// the new slice (for efficiency).
+func splitOnByte(fields []string, line string, sep byte) []string {
+	for {
+		i := strings.IndexByte(line, sep)
+		if i < 0 {
+			return append(fields, line)
+		}
+		fields = append(fields, line[:i])
+		line = line[i+1:]
+	}
+}
+
 // Ensure that the current line is parsed into fields, splitting it
 // into fields if it hasn't been already
 func (p *interp) ensureFields() {
@@ -859,6 +872,8 @@ func (p *interp) ensureFields() {
 		p.fields = strings.Fields(p.line)
 	case p.line == "":
 		p.fields = nil
+	case len(p.savedFieldSep) == 1:
+		p.fields = splitOnByte(p.fields[:0], p.line, p.savedFieldSep[0])
 	case utf8.RuneCountInString(p.savedFieldSep) <= 1:
 		// 1-char FS is handled as plain split (not regex)
 		p.fields = strings.Split(p.line, p.savedFieldSep)
