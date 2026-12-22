@@ -57,22 +57,22 @@ var errFmtWidth = errors.New("width or precision too large")
 
 // Parse given printf format string (or fetch it from the cache).
 func (p *interp) parseFormat(s string) (*printfFormat, error) {
-	if f, ok := p.formatCache[s]; ok {
-		return f, nil
+	if format, ok := p.formatCache[s]; ok {
+		return format, nil
 	}
-	f, err := parseFormat(s)
+	format, err := parseFormat(s)
 	if err != nil {
 		return nil, err
 	}
 	// Dumb, non-LRU cache: just cache the first N formats
 	if len(p.formatCache) < maxCachedFormats {
-		p.formatCache[s] = f
+		p.formatCache[s] = format
 	}
-	return f, nil
+	return format, nil
 }
 
 func parseFormat(s string) (*printfFormat, error) {
-	f := &printfFormat{}
+	format := &printfFormat{}
 	var lit []byte // literal text since the last conversion
 	i := 0
 	for i < len(s) {
@@ -82,22 +82,22 @@ func parseFormat(s string) (*printfFormat, error) {
 			continue
 		}
 		i++
-		c := printfConv{fmtSpec: fmtSpec{width: -1, prec: -1}}
+		conv := printfConv{fmtSpec: fmtSpec{width: -1, prec: -1}}
 
 		// Flags, in any order.
 	flags:
 		for ; i < len(s); i++ {
 			switch s[i] {
 			case '-':
-				c.minus = true
+				conv.minus = true
 			case '+':
-				c.plus = true
+				conv.plus = true
 			case ' ':
-				c.space = true
+				conv.space = true
 			case '#':
-				c.hash = true
+				conv.hash = true
 			case '0':
-				c.zero = true
+				conv.zero = true
 			case '\'':
 				// Thousands grouping: there's none in the C locale.
 			default:
@@ -108,9 +108,9 @@ func parseFormat(s string) (*printfFormat, error) {
 		// Width.
 		var err error
 		if i < len(s) && s[i] == '*' {
-			c.starWidth = true
+			conv.starWidth = true
 			i++
-		} else if c.width, i, err = parseFmtNum(s, i); err != nil {
+		} else if conv.width, i, err = parseFmtNum(s, i); err != nil {
 			return nil, err
 		}
 
@@ -118,12 +118,12 @@ func parseFormat(s string) (*printfFormat, error) {
 		if i < len(s) && s[i] == '.' {
 			i++
 			if i < len(s) && s[i] == '*' {
-				c.starPrec = true
+				conv.starPrec = true
 				i++
-			} else if c.prec, i, err = parseFmtNum(s, i); err != nil {
+			} else if conv.prec, i, err = parseFmtNum(s, i); err != nil {
 				return nil, err
-			} else if c.prec < 0 {
-				c.prec = 0
+			} else if conv.prec < 0 {
+				conv.prec = 0
 			}
 		}
 
@@ -136,30 +136,30 @@ func parseFormat(s string) (*printfFormat, error) {
 		if i >= len(s) {
 			return nil, errors.New("expected type specifier after %")
 		}
-		c.verb = s[i]
+		conv.verb = s[i]
 		i++
-		switch c.verb {
+		switch conv.verb {
 		case '%':
 			// Like gawk and glibc, ignore flags, width, and precision.
 			lit = append(lit, '%')
 			continue
 		case 'd', 'i', 'o', 'u', 'x', 'X', 'e', 'E', 'f', 'F', 'g', 'G', 'a', 'A', 'c', 's':
 		default:
-			return nil, errors.New("invalid format type " + strconv.QuoteRune(rune(c.verb)))
+			return nil, errors.New("invalid format type " + strconv.QuoteRune(rune(conv.verb)))
 		}
-		c.prefix = string(lit)
+		conv.prefix = string(lit)
 		lit = lit[:0]
-		f.convs = append(f.convs, c)
-		f.nargs++
-		if c.starWidth {
-			f.nargs++
+		format.convs = append(format.convs, conv)
+		format.nargs++
+		if conv.starWidth {
+			format.nargs++
 		}
-		if c.starPrec {
-			f.nargs++
+		if conv.starPrec {
+			format.nargs++
 		}
 	}
-	f.tail = string(lit)
-	return f, nil
+	format.tail = string(lit)
+	return format, nil
 }
 
 // Parse a width or precision at s[i:], returning -1 if there are no digits.
@@ -202,15 +202,15 @@ func (p *interp) format(f *printfFormat, args []value) (string, error) {
 	p.formatBuf = nil
 
 	for i := range f.convs {
-		c := &f.convs[i]
-		buf = append(buf, c.prefix...)
-		spec := c.fmtSpec
-		if c.starWidth {
+		conv := &f.convs[i] // not "for _, conv := range": copying the struct is measurably slower
+		buf = append(buf, conv.prefix...)
+		spec := conv.fmtSpec
+		if conv.starWidth {
 			w, ok, err := starArg(args[0].num())
-			args = args[1:]
 			if err != nil {
 				return "", err
 			}
+			args = args[1:]
 			if ok {
 				if w < 0 {
 					// A negative width is a '-' flag and a positive width.
@@ -220,28 +220,28 @@ func (p *interp) format(f *printfFormat, args []value) (string, error) {
 				spec.width = w
 			}
 		}
-		if c.starPrec {
+		if conv.starPrec {
 			pr, ok, err := starArg(args[0].num())
-			args = args[1:]
 			if err != nil {
 				return "", err
 			}
+			args = args[1:]
 			if ok && pr >= 0 {
 				spec.prec = pr
 			} // else a negative precision is taken as if it were omitted
 		}
-		a := args[0]
+		arg := args[0]
 		args = args[1:]
 
 		switch spec.verb {
 		case 's':
-			buf = appendString(buf, p.toString(a), spec, p.chars)
+			buf = appendString(buf, p.toString(arg), spec, p.chars)
 		case 'c':
-			buf = p.appendChar(buf, a, spec)
+			buf = p.appendChar(buf, arg, spec)
 		case 'd', 'i', 'o', 'u', 'x', 'X':
-			buf = appendInt(buf, a.num(), spec)
-		default:
-			buf = appendFloat(buf, a.num(), spec)
+			buf = appendInt(buf, arg.num(), spec)
+		default: // 'e', 'E', 'f', 'F', 'g', 'G', 'a', 'A'
+			buf = appendFloat(buf, arg.num(), spec)
 		}
 	}
 	buf = append(buf, f.tail...)
@@ -322,7 +322,7 @@ func (p *interp) appendChar(dst []byte, v value, spec fmtSpec) []byte {
 			dst = append(dst, byte(code)) // like C, keep the low 8 bits
 		}
 	}
-	return pad(dst, start, start, 1, spec, false) // nor do the precision and '0' flag
+	return pad(dst, start, start, 1, spec, false) // like C, %c ignores the precision and the '0' flag
 }
 
 // Append n formatted with an integer conversion: %d, %i, %o, %u, %x, or %X.
