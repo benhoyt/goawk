@@ -257,7 +257,7 @@ func (p *interp) format(f *printfFormat, args []value) (string, error) {
 // nan, infinite, or out-of-range value is taken as if the width or precision
 // had been omitted (ok is false).
 func starArg(n float64) (v int, ok bool, err error) {
-	if math.IsNaN(n) || n <= math.MinInt64 || n >= math.MaxInt64 {
+	if !inInt64Range(n) {
 		return 0, false, nil
 	}
 	i := int64(n)
@@ -309,7 +309,7 @@ func (p *interp) appendChar(dst []byte, v value, spec fmtSpec) []byte {
 		}
 	} else {
 		var code int64
-		if !math.IsNaN(n) && n > math.MinInt64 && n < math.MaxInt64 {
+		if inInt64Range(n) {
 			code = int64(n)
 		}
 		if p.chars {
@@ -345,7 +345,7 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 	var neg, large bool
 	var u uint64
 	switch {
-	case n < math.MinInt64 || n >= 1<<63:
+	case !inInt64Range(n):
 		// Go's float to integer conversion is implementation-defined outside
 		// the int64 range, so print such values exactly, as gawk does.
 		large = true

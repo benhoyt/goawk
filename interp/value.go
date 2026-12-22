@@ -166,7 +166,7 @@ func numToStr(n float64) string {
 	case n == math.Trunc(n):
 		// Integral values are printed in full as integers (never via
 		// OFMT/CONVFMT), matching gawk and the one true awk.
-		if n >= math.MinInt64 && n < 1<<63 { // not MaxInt64: as a float64 it rounds up to 1<<63
+		if inInt64Range(n) {
 			// Fast path for the common int64 range.
 			return strconv.FormatInt(int64(n), 10)
 		}
@@ -176,6 +176,13 @@ func numToStr(n float64) string {
 	default:
 		return strconv.FormatFloat(n, 'g', 6, 64)
 	}
+}
+
+// Report whether n converts to an int64 exactly (after truncation). Note
+// the upper bound: math.MaxInt64 as a float64 rounds up to 1<<63. NaN is
+// out of range, as every comparison with it is false.
+func inInt64Range(n float64) bool {
+	return n >= math.MinInt64 && n < 1<<63
 }
 
 // Report whether converting the number n to a string actually applies CONVFMT
