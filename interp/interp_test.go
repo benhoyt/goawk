@@ -161,6 +161,9 @@ NR==3, NR==5 { print NR }
 	// Like Gawk, allow C's length modifiers (and the "'" flag), and ignore flags and width for "%%"
 	{`BEGIN { printf "[%5%][%ld][%lf][%hd][%'d]", 5, 1.5, 3, 1234567 }  # !posix`, "", "[%][5][1.500000][3][1234567]", "", ""},
 	{`BEGIN { printf "%5" }  # !awk !gawk - Gawk prints it literally`, "", "", "format error: expected type specifier after %", ""},
+	{`BEGIN { printf "%z" }  # !awk !gawk`, "", "", "format error: invalid format type 'z'", ""},
+	{`BEGIN { printf "%5l" }  # !awk !gawk`, "", "", "format error: invalid format type 'l'", ""},
+	{`BEGIN { printf "%lq" }  # !awk !gawk`, "", "", "format error: invalid format type 'q'", ""},
 	// Like Go's fmt, a width or precision above 1e6 is an error (C and Gawk try to print it)
 	{`BEGIN { printf "%1000001d", 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
 	{`BEGIN { printf "%.1000001s", "x" }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},

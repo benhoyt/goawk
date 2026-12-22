@@ -130,8 +130,9 @@ func parseFormat(s string) (*printfFormat, error) {
 		}
 
 		// Length modifiers are meaningless in AWK, but allow them (as gawk
-		// does) for those used to writing "%ld" in C.
-		for i < len(s) && strings.IndexByte("hlLqjzt", s[i]) >= 0 {
+		// does) for those used to writing "%ld" in C. Only skip one that's
+		// followed by something, so that "%z" reports 'z' as the invalid type.
+		for i+1 < len(s) && strings.IndexByte("hlLqjzt", s[i]) >= 0 {
 			i++
 		}
 
