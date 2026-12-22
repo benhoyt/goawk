@@ -351,12 +351,8 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 		large = true
 		neg = n < 0
 	case signed:
-		i := int64(n)
-		neg = i < 0
-		u = uint64(i)
-		if neg {
-			u = -u
-		}
+		u = uint64(math.Abs(n)) // truncates toward zero
+		neg = n < 0 && u != 0   // so -0.5 prints as "0", not "-0"
 	default:
 		u = uint64(int64(n)) // like C, a negative value wraps around
 	}
