@@ -125,6 +125,9 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { printf "%u %x %o", 1e19, 1e19, 1e19 }  # !awk`, "", "10000000000000000000 8ac7230489e80000 1053071060221172000000", "", ""},
 	{`BEGIN { printf "%d %i %d", 1e19, -1e19, 1e30 }  # !awk`, "", "10000000000000000000 -10000000000000000000 1000000000000000019884624838656", "", ""},
 	{`BEGIN { printf "[%25d][%-22u]", 1e19, 1e19 }  # !awk`, "", "[     10000000000000000000][10000000000000000000  ]", "", ""},
+	// Gawk switches to %g for hex and octal values outside the uint64 range
+	{`BEGIN { printf "[%x][%X][%#o][%#x][%x][%25x]", 2^63, 2^64, 2^63, 1e30, -1e19, 2^64 }  # !awk !gawk`, "",
+		"[8000000000000000][10000000000000000][01000000000000000000000][0xc9f2c9cd04675000000000000][-8ac7230489e80000][        10000000000000000]", "", ""},
 	// The output of %a is normalised differently on Gawk under Windows (as 0x9.a51eb851eb85p+7), so skip there.
 	{`BEGIN { printf "%a %A\n", 1234.56, 1234.56 }  # !windows-gawk`, "", "0x1.34a3d70a3d70ap+10 0X1.34A3D70A3D70AP+10\n", "", ""},
 	{`BEGIN { printf "[%a][%a][%A][%#.0a][%010a][%+a]", 1, -1.5, 255, 1, 1.5, 0 }  # !windows-gawk`, "", "[0x1p+0][-0x1.8p+0][0X1.FEP+7][0x1.p+0][0x001.8p+0][+0x0p+0]", "", ""},
