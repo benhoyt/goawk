@@ -14,7 +14,6 @@ import (
 	"bytes"
 	"errors"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -343,16 +342,14 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 		base = 16
 	}
 
-	var neg bool
+	var neg, large bool
 	var u uint64
-	var b *big.Int
 	switch {
 	case n < math.MinInt64 || n >= 1<<63:
 		// Go's float to integer conversion is implementation-defined outside
 		// the int64 range, so print such values exactly, as gawk does.
-		b, _ = big.NewFloat(n).Int(nil)
-		neg = b.Sign() < 0
-		b.Abs(b)
+		large = true
+		neg = n < 0
 	case signed:
 		i := int64(n)
 		neg = i < 0
@@ -363,7 +360,7 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 	default:
 		u = uint64(int64(n)) // like C, a negative value wraps around
 	}
-	isZero := b == nil && u == 0
+	isZero := !large && u == 0
 
 	switch {
 	case neg:
@@ -380,8 +377,8 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 	switch {
 	case spec.prec == 0 && isZero:
 		// Zero with a zero precision has no digits at all.
-	case b != nil:
-		dst = b.Append(dst, base)
+	case large:
+		dst = appendLargeInt(dst, math.Abs(n), base)
 	default:
 		dst = strconv.AppendUint(dst, u, base)
 	}
@@ -398,6 +395,29 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 	}
 	// With a precision, the '0' flag is ignored.
 	return pad(dst, start, digits, len(dst)-start, spec, spec.zero && spec.prec < 0)
+}
+
+// Append the digits of n, an integer of at least 2^63, in base 8, 10, or 16.
+func appendLargeInt(dst []byte, n float64, base int) []byte {
+	if base == 10 {
+		// For an integer, strconv gives the exact decimal digits.
+		return strconv.AppendFloat(dst, n, 'f', 0, 64)
+	}
+	// Otherwise n is mant*2^exp, with exp >= 11, and the base is a power
+	// of two, so the digits are those of mant (shifted to a digit
+	// boundary) followed by zeros.
+	frac, exp := math.Frexp(n) // n is frac*2^exp, with frac in [0.5, 1)
+	mant := uint64(math.Ldexp(frac, 53))
+	exp -= 53
+	shift := 3 // bits per digit
+	if base == 16 {
+		shift = 4
+	}
+	dst = strconv.AppendUint(dst, mant<<(exp%shift), base)
+	for i := 0; i < exp/shift; i++ {
+		dst = append(dst, '0')
+	}
+	return dst
 }
 
 // Append n formatted with a floating-point conversion: %e, %E, %f, %F, %g,
