@@ -334,6 +334,10 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 	}
 	start := len(dst)
 	signed := spec.verb == 'd' || spec.verb == 'i'
+	if !signed {
+		// Only a signed conversion has a '+' or ' ' for a positive value.
+		spec.plus, spec.space = false, false
+	}
 	base := 10
 	switch spec.verb {
 	case 'o':
@@ -358,14 +362,7 @@ func appendInt(dst []byte, n float64, spec fmtSpec) []byte {
 	}
 	isZero := !large && u == 0
 
-	switch {
-	case neg:
-		dst = append(dst, '-')
-	case signed && spec.plus:
-		dst = append(dst, '+')
-	case signed && spec.space:
-		dst = append(dst, ' ')
-	}
+	dst = appendSign(dst, neg, spec)
 	if spec.hash && base == 16 && !isZero {
 		dst = append(dst, '0', spec.verb) // "0x" or "0X"
 	}
@@ -410,10 +407,7 @@ func appendLargeInt(dst []byte, n float64, base int) []byte {
 		shift = 4
 	}
 	dst = strconv.AppendUint(dst, mant<<(exp%shift), base)
-	for i := 0; i < exp/shift; i++ {
-		dst = append(dst, '0')
-	}
-	return dst
+	return insertRepeat(dst, len(dst), '0', exp/shift)
 }
 
 // Append n formatted with a floating-point conversion: %e, %E, %f, %F, %g,
@@ -423,28 +417,16 @@ func appendFloat(dst []byte, n float64, spec fmtSpec) []byte {
 		return appendNonFinite(dst, n, spec)
 	}
 	start := len(dst)
-	switch {
-	case math.Signbit(n):
-		dst = append(dst, '-')
-		n = -n
-	case spec.plus:
-		dst = append(dst, '+')
-	case spec.space:
-		dst = append(dst, ' ')
-	}
+	dst = appendSign(dst, math.Signbit(n), spec)
+	n = math.Abs(n)
 	num := len(dst)
 	prec := spec.prec
 	switch spec.verb {
-	case 'f', 'F':
+	case 'e', 'E', 'f', 'F':
 		if prec < 0 {
 			prec = 6
 		}
-		dst = strconv.AppendFloat(dst, n, 'f', prec, 64)
-	case 'e', 'E':
-		if prec < 0 {
-			prec = 6
-		}
-		dst = strconv.AppendFloat(dst, n, 'e', prec, 64)
+		dst = strconv.AppendFloat(dst, n, spec.verb|0x20, prec, 64) // lower-case: strconv has no 'F'
 	case 'g', 'G':
 		dst = appendG(dst, n, prec, spec.hash)
 	default: // 'a', 'A'
@@ -498,17 +480,8 @@ func appendG(dst []byte, n float64, prec int, hash bool) []byte {
 	// gives with this precision (after rounding).
 	start := len(dst)
 	dst = strconv.AppendFloat(dst, n, 'e', prec-1, 64)
-	e := len(dst) - 4 // exponent is "e+dd" or (if 3 digits) "e+ddd"
-	if dst[e] != 'e' {
-		e--
-	}
-	exp := 0
-	for _, d := range dst[e+2:] {
-		exp = exp*10 + int(d-'0')
-	}
-	if dst[e+1] == '-' {
-		exp = -exp
-	}
+	e := start + bytes.LastIndexByte(dst[start:], 'e')
+	exp, _ := strconv.Atoi(string(dst[e+1:])) // "+05" or "-123"
 	if exp < -4 || exp >= prec {
 		return dst
 	}
@@ -520,14 +493,7 @@ func appendG(dst []byte, n float64, prec int, hash bool) []byte {
 // it's padded with spaces even with the '0' flag.
 func appendNonFinite(dst []byte, n float64, spec fmtSpec) []byte {
 	start := len(dst)
-	switch {
-	case math.Signbit(n):
-		dst = append(dst, '-')
-	case spec.plus:
-		dst = append(dst, '+')
-	case spec.space:
-		dst = append(dst, ' ')
-	}
+	dst = appendSign(dst, math.Signbit(n), spec)
 	caps := strings.IndexByte("EFGAX", spec.verb) >= 0 // upper-case verb
 	switch {
 	case math.IsNaN(n) && caps:
@@ -540,6 +506,19 @@ func appendNonFinite(dst []byte, n float64, spec fmtSpec) []byte {
 		dst = append(dst, "inf"...)
 	}
 	return pad(dst, start, start, len(dst)-start, spec, false)
+}
+
+// Append the sign: '-' if negative, else '+' or ' ' if those flags are given.
+func appendSign(dst []byte, neg bool, spec fmtSpec) []byte {
+	switch {
+	case neg:
+		return append(dst, '-')
+	case spec.plus:
+		return append(dst, '+')
+	case spec.space:
+		return append(dst, ' ')
+	}
+	return dst
 }
 
 // Pad the field in dst[start:], which is n characters wide, to the width in
