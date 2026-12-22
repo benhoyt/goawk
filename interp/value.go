@@ -59,7 +59,7 @@ func (v value) String() string {
 	case typeStr:
 		return fmt.Sprintf("str(%q)", v.s)
 	case typeNum:
-		return fmt.Sprintf("num(%s)", v.str("%.6g"))
+		return fmt.Sprintf("num(%s)", v.str())
 	case typeNumStr:
 		return fmt.Sprintf("numStr(%q)", v.s)
 	default:
@@ -139,21 +139,21 @@ func trimASCIISpace(s string) string {
 	return s[start:end]
 }
 
-// Return value's string value, or convert to a string using given
-// format if a number value. Integers are a special case and don't
-// use floatFormat.
-func (v value) str(floatFormat string) string {
+// Return value's string value, or convert to a string using the default
+// CONVFMT if a number value.
+func (v value) str() string {
 	if v.typ == typeNum {
-		return numToStr(v.n, floatFormat)
+		return numToStr(v.n)
 	}
 	// For typeStr and typeNumStr we already have the string, for
 	// typeNull v.s == "".
 	return v.s
 }
 
-// Convert a number to a string using the given Go float format. Integers and
-// nan/inf are special cases and don't use floatFormat.
-func numToStr(n float64, floatFormat string) string {
+// Convert a number to a string using the default CONVFMT/OFMT ("%.6g").
+// Integers and nan/inf are special cases that never use the format (see
+// needsNumFormat).
+func numToStr(n float64) string {
 	switch {
 	case math.IsNaN(n):
 		return "nan"
@@ -166,18 +166,23 @@ func numToStr(n float64, floatFormat string) string {
 	case n == math.Trunc(n):
 		// Integral values are printed in full as integers (never via
 		// OFMT/CONVFMT), matching gawk and the one true awk.
-		if n >= math.MinInt64 && n < 1<<63 { // not MaxInt64: as a float64 it rounds up to 1<<63
+		if inInt64Range(n) {
 			// Fast path for the common int64 range.
 			return strconv.FormatInt(int64(n), 10)
 		}
 		// Integral values outside the int64 range are formatted without an
 		// exponent, so 1e20 prints as "100000000000000000000".
 		return strconv.FormatFloat(n, 'f', 0, 64)
-	case floatFormat == "%.6g": // speed up the default case
-		return strconv.FormatFloat(n, 'g', 6, 64)
 	default:
-		return fmt.Sprintf(floatFormat, n)
+		return strconv.FormatFloat(n, 'g', 6, 64)
 	}
+}
+
+// Report whether n converts to an int64 exactly (after truncation). Note
+// the upper bound: math.MaxInt64 as a float64 rounds up to 1<<63. NaN is
+// out of range, as every comparison with it is false.
+func inInt64Range(n float64) bool {
+	return n >= math.MinInt64 && n < 1<<63
 }
 
 // Report whether converting the number n to a string actually applies CONVFMT
