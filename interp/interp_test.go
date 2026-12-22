@@ -159,7 +159,8 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { printf "[%.0c][%3c][%-3c][%05c][%05s]", "x", 66, "x", "y", "ab" }`, "", "[x][  B][x  ][    y][   ab]", "", ""},
 	{`BEGIN { printf "%c%c%c%c", 4294967295, -1, 256+65, 1e30 }  # !gawk - Gawk uses UTF-8 here`, "", "\xff\xffA\x00", "", ""},
 	// Like Gawk, allow C's length modifiers (and the "'" flag), and ignore flags and width for "%%"
-	{`BEGIN { printf "[%5%][%ld][%lf][%hd][%'d]", 5, 1.5, 3, 1234567 }  # !posix`, "", "[%][5][1.500000][3][1234567]", "", ""},
+	{`BEGIN { printf "[%5%][%ld][%lf][%hd]", 5, 1.5, 3 }  # !posix`, "", "[%][5][1.500000][3]", "", ""},
+	{`BEGIN { printf "[%'d]", 1234567 }  # !posix !darwin-gawk - the en_US.UTF-8 locale used on macOS groups thousands`, "", "[1234567]", "", ""},
 	{`BEGIN { printf "%5" }  # !awk !gawk - Gawk prints it literally`, "", "", "format error: expected type specifier after %", ""},
 	{`BEGIN { printf "%z" }  # !awk !gawk`, "", "", "format error: invalid format type 'z'", ""},
 	{`BEGIN { printf "%5l" }  # !awk !gawk`, "", "", "format error: invalid format type 'l'", ""},
@@ -746,8 +747,9 @@ function f() {
 	// A negative precision from "*" is taken as if it were omitted, like C. It's truncated to an integer first.
 	{`BEGIN { printf "%.*f|%.*s|%.*d|%-*.*d|%05.*d|%.*g|%.*c|", -1, 3.14159, -2, "abc", -1, 5, 4, -1, 7, -1, 42, -1, 3.14159265, -1, "hi" }`, "", "3.141590|abc|5|7   |00042|3.14159|h|", "", ""},
 	{`BEGIN { printf "[%.*f][%.*d][%*d][%*d]", -0.5, 3.14159, -0.9, 0, 2.7, 1, -2.7, 1 }`, "", "[3][][ 1][1 ]", "", ""},
-	// Like Gawk, a nan width or precision is taken as if it were omitted, as is any negative precision
-	{`BEGIN { nan = log(-1); inf = -log(0); printf "[%.*s][%*s|][%.*f][%.*d][%.*d]", nan, "abc", nan, "x", -inf, 1.5, -3e9, 1, -1e19, 2 }  # !awk`, "", "[abc][x|][1.500000][1][2]", "", ""},
+	// A nan width or precision is taken as if it were omitted, as is any negative precision
+	{`BEGIN { nan = log(-1); inf = -log(0); printf "[%*s|][%.*f][%.*d][%.*d]", nan, "x", -inf, 1.5, -3e9, 1, -1e19, 2 }  # !awk`, "", "[x|][1.500000][1][2]", "", ""},
+	{`BEGIN { nan = log(-1); printf "[%.*s]", nan, "abc" }  # !awk !gawk - Gawk casts nan to long: on x86-64 that's negative (omitted), on arm64 it's 0`, "", "[abc]", "", ""},
 	{`BEGIN { print substr("food", 1) }`, "", "food\n", "", ""},
 	{`BEGIN { print substr("food", 1, 2) }`, "", "fo\n", "", ""},
 	{`BEGIN { print substr("food", 1, 4) }`, "", "food\n", "", ""},

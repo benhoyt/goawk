@@ -261,9 +261,10 @@ func (p *interp) format(f *printfFormat, args []value) (string, error) {
 }
 
 // Convert an argument for a '*' width or precision to an int (truncating
-// it). As in gawk, nan is taken as if the width or precision had been
-// omitted (ok is false). Like a width or precision in the format itself, it's
-// an error if it's too large (including infinity).
+// it). A nan is taken as if the width or precision had been omitted (ok is
+// false), as gawk does on x86-64 (on arm64 its nan-to-int cast gives 0).
+// Like a width or precision in the format itself, it's an error if it's too
+// large (including infinity).
 func starArg(n float64) (v int, ok bool, err error) {
 	if math.IsNaN(n) {
 		return 0, false, nil
