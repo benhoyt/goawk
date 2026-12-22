@@ -161,8 +161,15 @@ NR==3, NR==5 { print NR }
 	// Like Gawk, allow C's length modifiers (and the "'" flag), and ignore flags and width for "%%"
 	{`BEGIN { printf "[%5%][%ld][%lf][%hd][%'d]", 5, 1.5, 3, 1234567 }  # !posix`, "", "[%][5][1.500000][3][1234567]", "", ""},
 	{`BEGIN { printf "%5" }  # !awk !gawk - Gawk prints it literally`, "", "", "format error: expected type specifier after %", ""},
-	{`BEGIN { printf "%*d", 1e10, 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
-	{`BEGIN { printf "%3000000000d", 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	// Like Go's fmt, a width or precision above 1e6 is an error (C and Gawk try to print it)
+	{`BEGIN { printf "%1000001d", 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%.1000001s", "x" }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%*d", 1000001, 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%*d", -1e19, 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%.*s", 1e19, "x" }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%*d", -log(0), 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "%.*f", -log(0), 1 }  # !awk !gawk`, "", "", "format error: width or precision too large", ""},
+	{`BEGIN { printf "[%*d][%.*s]", 1000000.9, 1, 1000000, "x" }`, "", "[" + strings.Repeat(" ", 999999) + "1][x]", "", ""},
 
 	// if and loop statements
 	{`BEGIN { if (1) print "t"; }`, "", "t\n", "", ""},
@@ -736,8 +743,8 @@ function f() {
 	// A negative precision from "*" is taken as if it were omitted, like C. It's truncated to an integer first.
 	{`BEGIN { printf "%.*f|%.*s|%.*d|%-*.*d|%05.*d|%.*g|%.*c|", -1, 3.14159, -2, "abc", -1, 5, 4, -1, 7, -1, 42, -1, 3.14159265, -1, "hi" }`, "", "3.141590|abc|5|7   |00042|3.14159|h|", "", ""},
 	{`BEGIN { printf "[%.*f][%.*d][%*d][%*d]", -0.5, 3.14159, -0.9, 0, 2.7, 1, -2.7, 1 }`, "", "[3][][ 1][1 ]", "", ""},
-	// Like Gawk, a nan or infinite width or precision is taken as if it were omitted
-	{`BEGIN { nan = log(-1); inf = -log(0); printf "[%.*s][%*s|][%.*f][%*d|]", nan, "abc", nan, "x", inf, 1.5, -inf, 7 }  # !awk`, "", "[abc][x|][1.500000][7|]", "", ""},
+	// Like Gawk, a nan width or precision is taken as if it were omitted, as is any negative precision
+	{`BEGIN { nan = log(-1); inf = -log(0); printf "[%.*s][%*s|][%.*f][%.*d][%.*d]", nan, "abc", nan, "x", -inf, 1.5, -3e9, 1, -1e19, 2 }  # !awk`, "", "[abc][x|][1.500000][1][2]", "", ""},
 	{`BEGIN { print substr("food", 1) }`, "", "food\n", "", ""},
 	{`BEGIN { print substr("food", 1, 2) }`, "", "fo\n", "", ""},
 	{`BEGIN { print substr("food", 1, 4) }`, "", "food\n", "", ""},

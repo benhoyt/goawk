@@ -49,9 +49,11 @@ type fmtSpec struct {
 	prec  int
 }
 
-// C's width and precision are ints: larger values aren't representable (and
-// glibc's printf fails with EOVERFLOW), so we make them an error too.
-const maxFmtWidth = math.MaxInt32
+// Maximum width or precision, the same limit Go's fmt uses. A larger one is
+// an error, so that a script can't allocate a huge amount of memory by
+// accident. (C has a similar limit, as glibc's printf fails with EOVERFLOW
+// for a width or precision that doesn't fit in an int.)
+const maxFmtWidth = 1_000_000
 
 var errFmtWidth = errors.New("width or precision too large")
 
@@ -221,14 +223,18 @@ func (p *interp) format(f *printfFormat, args []value) (string, error) {
 			}
 		}
 		if conv.starPrec {
-			pr, ok, err := starArg(args[0].num())
-			if err != nil {
-				return "", err
+			// Like C, a negative precision (however large) is taken as if it
+			// were omitted. It's truncated first, so -0.5 is a precision of 0.
+			if n := args[0].num(); n > -1 {
+				pr, ok, err := starArg(n)
+				if err != nil {
+					return "", err
+				}
+				if ok {
+					spec.prec = pr
+				}
 			}
 			args = args[1:]
-			if ok && pr >= 0 {
-				spec.prec = pr
-			} // else a negative precision is taken as if it were omitted
 		}
 		arg := args[0]
 		args = args[1:]
@@ -253,18 +259,18 @@ func (p *interp) format(f *printfFormat, args []value) (string, error) {
 	return s, nil
 }
 
-// Convert an argument for a '*' width or precision to an int. As in gawk, a
-// nan, infinite, or out-of-range value is taken as if the width or precision
-// had been omitted (ok is false).
+// Convert an argument for a '*' width or precision to an int (truncating
+// it). As in gawk, nan is taken as if the width or precision had been
+// omitted (ok is false). Like a width or precision in the format itself, it's
+// an error if it's too large (including infinity).
 func starArg(n float64) (v int, ok bool, err error) {
-	if !inInt64Range(n) {
+	if math.IsNaN(n) {
 		return 0, false, nil
 	}
-	i := int64(n)
-	if i > maxFmtWidth || i < -maxFmtWidth {
+	if math.Abs(n) >= maxFmtWidth+1 {
 		return 0, false, errFmtWidth
 	}
-	return int(i), true, nil
+	return int(n), true, nil
 }
 
 // Append s formatted with %s. In chars mode, the width and precision count

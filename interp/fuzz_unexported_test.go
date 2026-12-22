@@ -90,24 +90,6 @@ func FuzzFormat(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, format string, n float64, s string) {
-		// Widths aren't capped, so skip inputs that would allocate huge
-		// amounts of memory: long runs of digits in the format, and large
-		// values for a '*' width or precision.
-		digits := 0
-		for _, c := range format {
-			if c >= '0' && c <= '9' {
-				digits++
-				if digits > 4 {
-					return
-				}
-			} else {
-				digits = 0
-			}
-		}
-		if strings.Contains(format, "*") && (math.Abs(n) > 1e4 || math.Abs(str(s).num()) > 1e4) {
-			return
-		}
-
 		// Each conversion, and each '*' width or precision, takes at least
 		// one byte of the format, so len(format) arguments is always enough.
 		args := []value{num(n), str(s)}
