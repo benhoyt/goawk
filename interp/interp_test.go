@@ -146,11 +146,11 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { printf "[%+u][% x][%+o][%+ d][%-05d][%00005d]", 5, 5, 5, 3, 5, 6 }`, "", "[5][5][5][+3][5    ][00006]", "", ""},
 	{`BEGIN { printf "[%i][%d][%d][%x][%.20d]", 3.99, -3.99, -0.5, 23.7, 1 }`, "", "[3][-3][0][17][00000000000000000001]", "", ""},
 	// Alternate form and rounding with floating-point conversions
-	{`BEGIN { printf "[%#.0f][%#.0e][%#g][%#.3g][%#.0g][%.0g]", 2.5, 2.5, 2.5, 100, 0.5, 0.5 }`, "", "[2.][2.e+00][2.50000][100.][0.5][0.5]", "", ""},
+	{`BEGIN { printf "[%#.0f][%#.0e][%#g][%#.3g][%#.0g][%.0g]", 2.5, 2.5, 2.5, 100, 0.5, 0.5 }  # !windows-gawk - Gawk on Windows gives 3-digit exponents`, "", "[2.][2.e+00][2.50000][100.][0.5][0.5]", "", ""},
 	{`BEGIN { printf "[%g][%g][%g][%g][%G]", 1e-4, 1e-5, 123456, 1234567, 1e-10 }  # !windows-gawk`, "", "[0.0001][1e-05][123456][1.23457e+06][1E-10]", "", ""},
 	{`BEGIN { printf "[%.20f][%.17g][%f]", 0.1, 0.1, 1e22 }`, "", "[0.10000000000000000555][0.10000000000000001][10000000000000000000000.000000]", "", ""},
 	{`BEGIN { printf "[%010.3f][%-010.3f|][%+010.3f][% 010.3f]", -3.14159, 3.14159, 3.14159, 3.14159 }`, "", "[-00003.142][3.142     |][+00003.142][ 00003.142]", "", ""},
-	{`BEGIN { printf "[%f][%e][%g][%d]", -0.0, -0.0, -0.0, -0.0 }`, "", "[-0.000000][-0.000000e+00][-0][0]", "", ""},
+	{`BEGIN { printf "[%f][%e][%g][%d]", -0.0, -0.0, -0.0, -0.0 }  # !windows-gawk - Gawk on Windows gives 3-digit exponents`, "", "[-0.000000][-0.000000e+00][-0][0]", "", ""},
 	{`BEGIN { printf "[%F][%5.1F]", 1.25, 2.25 }`, "", "[1.250000][  2.2]", "", ""},
 	{`BEGIN { printf "%F %F", -log(0), log(-1) }  # !awk !gawk !posix - gawk prints "+INF", sign of NaN varies`, "", "INF NAN", "", ""},
 	// Glibc (and so Gawk) has a bug here: it drops the trailing zeros when rounding increases the exponent.
@@ -160,7 +160,7 @@ NR==3, NR==5 { print NR }
 	{`BEGIN { printf "%c%c%c%c", 4294967295, -1, 256+65, 1e30 }  # !gawk - Gawk uses UTF-8 here`, "", "\xff\xffA\x00", "", ""},
 	// Like Gawk, allow C's length modifiers (and the "'" flag), and ignore flags and width for "%%"
 	{`BEGIN { printf "[%5%][%ld][%lf][%hd]", 5, 1.5, 3 }  # !posix`, "", "[%][5][1.500000][3]", "", ""},
-	{`BEGIN { printf "[%'d]", 1234567 }  # !posix !darwin-gawk - the en_US.UTF-8 locale used on macOS groups thousands`, "", "[1234567]", "", ""},
+	{`BEGIN { printf "[%'d]", 1234567 }  # !posix !darwin-gawk !windows-gawk - Gawk's locale on macOS and Windows groups thousands`, "", "[1234567]", "", ""},
 	{`BEGIN { printf "%5" }  # !awk !gawk - Gawk prints it literally`, "", "", "format error: expected type specifier after %", ""},
 	{`BEGIN { printf "%z" }  # !awk !gawk`, "", "", "format error: invalid format type 'z'", ""},
 	{`BEGIN { printf "%5l" }  # !awk !gawk`, "", "", "format error: invalid format type 'l'", ""},
