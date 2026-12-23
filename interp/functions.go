@@ -3,10 +3,6 @@
 package interp
 
 import (
-	"bufio"
-	"fmt"
-	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
