@@ -1056,11 +1056,24 @@ func (c *compiler) regexIndex(r string) int {
 		return index // reuse existing constant
 	}
 	index := len(c.program.Regexes)
-	re := regexp.MustCompile(AddRegexFlags(r))
-	re.Longest() // other awks use leftmost-longest matching
+	re, err := CompileRegex(r)
+	if err != nil {
+		panic(err) // shouldn't happen: the parser has already checked regexes
+	}
 	c.program.Regexes = append(c.program.Regexes, re)
 	c.indexes.regexes[r] = index
 	return index
+}
+
+// CompileRegex compiles an AWK regex, adding the flags from AddRegexFlags and
+// using leftmost-longest matching like other AWKs.
+func CompileRegex(regex string) (*regexp.Regexp, error) {
+	re, err := regexp.Compile(AddRegexFlags(regex))
+	if err != nil {
+		return nil, err
+	}
+	re.Longest()
+	return re, nil
 }
 
 // AddRegexFlags add the necessary flags to regex to make it work like other
