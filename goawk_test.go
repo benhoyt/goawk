@@ -74,7 +74,7 @@ func TestAWK(t *testing.T) {
 	// These programs have known different output
 	knownDifferent := map[string]bool{
 		"p.48b":     true, // because we use a different rand() algorithm
-		"t.printf2": true, // because awk is weird here (our behavior is like mawk)
+		"t.printf2": true, // %c >255 differs from gawk in UTF-8 locales (we're like mawk)
 		"t.randk":   true, // because we use a different rand() algorithm
 	}
 	// These tests use "for (x in a)", which iterates in an undefined
@@ -147,7 +147,7 @@ func TestAWK(t *testing.T) {
 					t.Fatalf("error writing goawk output: %v", err)
 				}
 			}
-			if string(output) != string(expected) {
+			if !bytes.Equal(output, expected) {
 				t.Fatalf("output differs, run: git diff %s", outputPath)
 			}
 		})
@@ -162,11 +162,7 @@ func parseGoAWK(srcPath string) (*parser.Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	prog, err := parser.ParseProgram(src, nil)
-	if err != nil {
-		return nil, err
-	}
-	return prog, nil
+	return parser.ParseProgram(src, nil)
 }
 
 func interpGoAWK(prog *parser.Program, inputPath string) ([]byte, error) {
@@ -573,7 +569,7 @@ func TestWildcards(t *testing.T) {
 }
 
 func TestFILENAME(t *testing.T) {
-	// We chdir into testdata/filename so FILENAME is "10", not a path, so adjust relative goAWKExe.
+	// Run in testdata/filename so FILENAME is "10" (not a path); relative goAWKExe needs adjusting.
 	origGoAWKExe := goAWKExe
 	goAWKExe = "../../" + goAWKExe
 	defer func() { goAWKExe = origGoAWKExe }()
@@ -794,7 +790,7 @@ func TestCSVDocExamples(t *testing.T) {
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "$ goawk") {
-			current = &example{command: goAWKExe + strings.TrimPrefix(line, "$ goawk")}
+			current = &example{command: shellQuote(goAWKExe) + strings.TrimPrefix(line, "$ goawk")}
 			examples = append(examples, current)
 		} else if current != nil {
 			switch line {
@@ -822,7 +818,11 @@ func TestCSVDocExamples(t *testing.T) {
 			if err != nil {
 				t.Fatalf("error running %q: %v\n%s", ex.command, err, got)
 			}
-			if got != ex.output && !(ex.truncated && strings.HasPrefix(got, ex.output)) {
+			match := got == ex.output
+			if ex.truncated {
+				match = strings.HasPrefix(got, ex.output)
+			}
+			if !match {
 				t.Fatalf("error running %q\ngot:\n%s\nexpected:\n%s", ex.command, got, ex.output)
 			}
 		})
@@ -1053,6 +1053,11 @@ func TestCover(t *testing.T) {
 			}
 		})
 	}
+}
+
+// shellQuote quotes s for use as a single word in a POSIX shell command.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func convertPathsToFilenames(t *testing.T, str string) string {
