@@ -4,7 +4,6 @@ package interp
 
 import (
 	"context"
-	"math"
 
 	"github.com/benhoyt/goawk/internal/resolver"
 	"github.com/benhoyt/goawk/parser"
@@ -159,8 +158,7 @@ func (p *Interpreter) ResetVars() {
 // rand() produces the same sequence it would have after calling New. This is
 // a relatively CPU-intensive operation.
 func (p *Interpreter) ResetRand() {
-	p.interp.randSeed = 1.0
-	p.interp.random.Seed(int64(math.Float64bits(p.interp.randSeed)))
+	p.interp.seedRandom(initialRandSeed)
 }
 
 // ExecuteContext is like Execute, but takes a context to allow the caller to
