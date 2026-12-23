@@ -272,7 +272,9 @@ type Config struct {
 	// pipe forms, Exec runs in its own goroutine, with stdin or stdout
 	// connected to the program by a pipe. Its stdout and stderr are safe to
 	// write to while the program also writes to them. If the program closes
-	// the pipe first, the command's reads or writes on it fail.
+	// the pipe first, the command's reads or writes on it fail. For
+	// "cmd"|getline and system(), it's also given Stdin, which is safe to
+	// read while the program also reads it.
 	Exec ExecFunc
 
 	// List of name-value pairs to be assigned to the ENVIRON special
@@ -592,6 +594,7 @@ func (p *interp) setExecuteConfig(config *Config) error {
 	if p.stdin == nil {
 		p.stdin = os.Stdin
 	}
+	p.stdin = newSyncReader(p.stdin)
 	p.output = config.Output
 	if p.output == nil {
 		p.output = bufio.NewWriterSize(os.Stdout, outputBufSize)

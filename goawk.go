@@ -215,16 +215,15 @@ argsLoop:
 					errorExit(err)
 				}
 				err = fileReader.AddFile(progFile, f)
+				_ = f.Close()
 				if err != nil {
-					_ = f.Close()
 					errorExit(err)
 				}
-				_ = f.Close()
 			}
 		}
 	} else {
 		if len(args) < 1 {
-			errorExitf(shortUsage)
+			errorExitf("%s", shortUsage)
 		}
 		err := fileReader.AddFile("<cmdline>", strings.NewReader(args[0]))
 		if err != nil {
@@ -247,7 +246,7 @@ argsLoop:
 			showSourceLine(fileReader.Source(), err.Position)
 			os.Exit(1)
 		}
-		errorExitf("%s", err)
+		errorExit(err)
 	}
 
 	coverage := cover.New(coverMode, coverAppend, fileReader)
@@ -324,12 +323,13 @@ argsLoop:
 		config.Vars = append(config.Vars, name, value)
 	}
 
+	var cpuProfileFile *os.File
 	if cpuProfile != "" {
-		f, err := os.Create(cpuProfile)
+		cpuProfileFile, err = os.Create(cpuProfile)
 		if err != nil {
 			errorExitf("could not create CPU profile: %v", err)
 		}
-		if err := pprof.StartCPUProfile(f); err != nil {
+		if err := pprof.StartCPUProfile(cpuProfileFile); err != nil {
 			errorExitf("could not start CPU profile: %v", err)
 		}
 	}
@@ -353,6 +353,9 @@ argsLoop:
 
 	if cpuProfile != "" {
 		pprof.StopCPUProfile()
+		if err := cpuProfileFile.Close(); err != nil {
+			errorExitf("could not close CPU profile: %v", err)
+		}
 	}
 	if memProfile != "" {
 		f, err := os.Create(memProfile)
@@ -363,7 +366,9 @@ argsLoop:
 		if err := pprof.WriteHeapProfile(f); err != nil {
 			errorExitf("could not write memory profile: %v", err)
 		}
-		_ = f.Close()
+		if err := f.Close(); err != nil {
+			errorExitf("could not close memory profile: %v", err)
+		}
 	}
 
 	os.Exit(status)

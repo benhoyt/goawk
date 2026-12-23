@@ -273,6 +273,11 @@ BEGIN {
 	{`BEGIN { a["x"]; "y" in a; for (k in a) print k, a[k] }`, "", "x \n", "", ""},
 	{`BEGIN { a[] }`, "", "", "parse error at 1:11: expected expression instead of ]", "syntax error"},
 	{`BEGIN { delete a[] }`, "", "", "parse error at 1:18: expected expression instead of ]", "syntax error"},
+	{"BEGIN {", "", "", "parse error at 1:8: expected } instead of EOF", "end of string"},
+	{"BEGIN {\n", "", "", "parse error at 1:8: expected } instead of EOF", "end of string"},
+	{"BEGIN {\r\n", "", "", "parse error at 1:8: expected } instead of EOF", "end of string"},
+	{"BEGIN {\nx = 1\n", "", "", "parse error at 2:6: expected } instead of EOF", "end of string"},
+	{"BEGIN {\n\n", "", "", "parse error at 2:1: expected } instead of EOF", "end of string"},
 	{`BEGIN { a["x"] = 3; a["y"] = 4; delete a; for (k in a) print k, a[k] }`, "", "", "", ""},
 	{`function f(a) { print "x" in a, "y" in a }  BEGIN { b["x"] = 3; f(b) }`, "", "1 0\n", "", ""},
 
@@ -1995,6 +2000,21 @@ func fakeExec(ctx context.Context, cmdline string, stdin io.Reader, stdout, stde
 	case "cat":
 		_, err := io.Copy(stdout, stdin)
 		return 0, err
+	case "drain":
+		// Says it has started, then reads stdin in small chunks till EOF.
+		if _, err := io.WriteString(stdout, "started\n"); err != nil {
+			return 1, nil
+		}
+		buf := make([]byte, 10)
+		for {
+			_, err := stdin.Read(buf)
+			if err == io.EOF {
+				return 0, nil
+			}
+			if err != nil {
+				return 0, err
+			}
+		}
 	case "spam":
 		// Like yes | head, but writes each line separately.
 		n, err := strconv.Atoi(arg)
@@ -2097,6 +2117,45 @@ func TestPipeConcurrentOutput(t *testing.T) {
 			expected := map[string]int{"s": 10000, "piped": 1000, "o u t": 1000, "r e a d": 1000, "e r r": 2000}
 			if !reflect.DeepEqual(counts, expected) {
 				t.Fatalf("expected line counts %v, got %v", expected, counts)
+			}
+		})
+	}
+}
+
+// TestPipeConcurrentInput tests that a command started by "cmd" | getline can
+// read Stdin while the program also reads it (run with -race to check).
+func TestPipeConcurrentInput(t *testing.T) {
+	const src = `
+NR == 1 { "%[1]s" | getline line }  # reads Stdin while we do
+END { close("%[1]s"); print line }
+`
+	for _, name := range []string{"Exec", "os/exec"} {
+		t.Run(name, func(t *testing.T) {
+			if name == "os/exec" && runtime.GOOS == "windows" {
+				t.Skip("skipping on Windows: no cat command")
+			}
+			drain := "echo started; cat >/dev/null"
+			if name == "Exec" {
+				drain = "drain"
+			}
+			prog, err := parser.ParseProgram([]byte(fmt.Sprintf(src, drain)), nil)
+			if err != nil {
+				t.Fatalf("error parsing: %v", err)
+			}
+			var out bytes.Buffer
+			config := &interp.Config{
+				Stdin:  strings.NewReader(strings.Repeat("x\n", 100000)),
+				Output: &out,
+			}
+			if name == "Exec" {
+				config.Exec = fakeExec
+			}
+			_, err = interp.ExecProgram(prog, config)
+			if err != nil {
+				t.Fatalf("error executing: %v", err)
+			}
+			if normalizeNewlines(out.String()) != "started\n" {
+				t.Fatalf("expected output %q, got %q", "started\n", out.String())
 			}
 		})
 	}
