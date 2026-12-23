@@ -577,6 +577,24 @@ type csvSplitter struct {
 	rowNum        int
 }
 
+// Parse s as a single CSV/TSV record, storing its fields in *fields, and
+// report whether a record was parsed.
+func (p *interp) parseCSVRecord(s string, fields *[]string) bool {
+	splitter := csvSplitter{
+		separator: p.csvInputConfig.Separator,
+		sepLen:    utf8.RuneLen(p.csvInputConfig.Separator),
+		comment:   p.csvInputConfig.Comment,
+		fields:    fields,
+	}
+	scanner := bufio.NewScanner(strings.NewReader(s))
+	scanner.Split(splitter.scan)
+	if p.splitBuffer == nil {
+		p.splitBuffer = make([]byte, inputBufSize)
+	}
+	scanner.Buffer(p.splitBuffer, maxRecordLength)
+	return scanner.Scan()
+}
+
 // The structure of this code is taken from the stdlib encoding/csv Reader
 // code, which is licensed under a compatible BSD-style license.
 //
@@ -853,19 +871,8 @@ func (p *interp) ensureFields() {
 	switch {
 	case p.inputMode == CSVMode || p.inputMode == TSVMode:
 		// Normally fields have already been parsed by csvSplitter
-		if p.reparseCSV {
-			scanner := bufio.NewScanner(strings.NewReader(p.line))
-			scanner.Buffer(nil, maxRecordLength)
-			splitter := csvSplitter{
-				separator: p.csvInputConfig.Separator,
-				sepLen:    utf8.RuneLen(p.csvInputConfig.Separator),
-				comment:   p.csvInputConfig.Comment,
-				fields:    &p.fields,
-			}
-			scanner.Split(splitter.scan)
-			if !scanner.Scan() {
-				p.fields = nil
-			}
+		if p.reparseCSV && !p.parseCSVRecord(p.line, &p.fields) {
+			p.fields = nil
 		}
 	case p.savedFieldSep == " ":
 		// FS space (default) means split fields on any whitespace
