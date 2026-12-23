@@ -174,6 +174,7 @@ const (
 	initialStackSize = 100
 	outputBufSize    = 64 * 1024
 	inputBufSize     = 64 * 1024
+	initialRandSeed  = 1.0 // seed before srand is called, as in most other AWKs
 )
 
 // NewlineMode specifies how newline characters are handled when reading or
@@ -469,29 +470,26 @@ func newInterp(program *parser.Program) *interp {
 	// Initialize defaults
 	p.regexCache = make(map[string]*regexp.Regexp, 10)
 	p.formatCache = make(map[string]*printfFormat, 10)
-	p.randSeed = 1.0
-	seed := math.Float64bits(p.randSeed)
-	p.random = rand.New(rand.NewSource(int64(seed)))
-	p.convertFormat = defaultNumFormat
-	p.outputFormat = defaultNumFormat
-	p.fieldSep = " "
-	p.savedFieldSep = " "
-	p.recordSep = "\n"
-	p.outputFieldSep = " "
-	p.outputRecordSep = "\n"
-	p.subscriptSep = "\x1c"
-	p.lineNum = num(0)
-	p.fileLineNum = num(0)
-	p.numFields = num(0)
-	p.matchStart = num(0)
-	p.matchLength = num(0)
-	// p.argc is initialized in setExecuteConfig based on config.Args
-
+	p.randSeed = initialRandSeed
+	p.random = rand.New(rand.NewSource(randSeedBits(initialRandSeed)))
 	p.inputStreams = make(map[string]inputStream)
 	p.outputStreams = make(map[string]outputStream)
 	p.scanners = make(map[string]*bufio.Scanner)
+	p.resetCore() // p.argc is set in setExecuteConfig based on config.Args
+	p.resetVars()
 
 	return p
+}
+
+// Set the random number generator's seed (as srand does).
+func (p *interp) seedRandom(seed float64) {
+	p.randSeed = seed
+	p.random.Seed(randSeedBits(seed))
+}
+
+// Convert an AWK seed value to the int64 seed for the rand package.
+func randSeedBits(seed float64) int64 {
+	return int64(math.Float64bits(seed))
 }
 
 func (p *interp) setExecuteConfig(config *Config) error {
