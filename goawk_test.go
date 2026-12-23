@@ -782,67 +782,49 @@ func TestCSVDocExamples(t *testing.T) {
 	}
 	defer f.Close()
 
-	var (
+	type example struct {
 		command   string
 		output    string
-		truncated bool
-		n         = 1
-	)
-	runTest := func() {
-		t.Run(fmt.Sprintf("Example%d", n), func(t *testing.T) {
-			shell := "/bin/sh"
-			if runtime.GOOS == "windows" {
-				shell = "sh"
-			}
-			cmd := exec.Command(shell, "-c", command)
-			gotBytes, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("error running %q: %v\n%s", command, err, gotBytes)
-			}
-			got := string(gotBytes)
-			if truncated {
-				numLines := strings.Count(output, "\n")
-				got = strings.Join(strings.Split(got, "\n")[:numLines], "\n") + "\n"
-			}
-			got = string(normalizeNewlines([]byte(got)))
-			if got != output {
-				t.Fatalf("error running %q\ngot:\n%s\nexpected:\n%s", command, got, output)
-			}
-		})
-		n++
+		truncated bool // output ends with "...", so only check prefix
 	}
-
+	var examples []*example
+	var current *example // nil if not in an example
 	scanner := bufio.NewScanner(f)
-	inTest := false
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "$ goawk") {
-			if inTest {
-				runTest()
-			}
-			inTest = true
-			command = "./" + line[2:]
-			output = ""
-			truncated = false
-		} else if inTest {
+			current = &example{command: goAWKExe + strings.TrimPrefix(line, "$ goawk")}
+			examples = append(examples, current)
+		} else if current != nil {
 			switch line {
 			case "```", "":
-				runTest()
-				inTest = false
+				current = nil
 			case "...":
-				truncated = true
-				runTest()
-				inTest = false
+				current.truncated = true
+				current = nil
 			default:
-				output += line + "\n"
+				current.output += line + "\n"
 			}
 		}
 	}
-	if scanner.Err() != nil {
-		t.Errorf("error reading input: %v", scanner.Err())
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("error reading input: %v", err)
 	}
-	if inTest {
-		t.Error("unexpectedly in test at end of file")
+	if current != nil {
+		t.Fatal("unexpectedly in example at end of file")
+	}
+
+	for i, ex := range examples {
+		t.Run(fmt.Sprintf("Example%d", i+1), func(t *testing.T) {
+			gotBytes, err := exec.Command("sh", "-c", ex.command).CombinedOutput()
+			got := string(normalizeNewlines(gotBytes))
+			if err != nil {
+				t.Fatalf("error running %q: %v\n%s", ex.command, err, got)
+			}
+			if got != ex.output && !(ex.truncated && strings.HasPrefix(got, ex.output)) {
+				t.Fatalf("error running %q\ngot:\n%s\nexpected:\n%s", ex.command, got, ex.output)
+			}
+		})
 	}
 }
 
@@ -1096,7 +1078,7 @@ func convertPathsToFilenames(t *testing.T, str string) string {
 		if line == "" {
 			continue // skip empty line
 		}
-		parts := strings.Split(line, ":") // on win line can be `D:\a\goawk\goawk\testdata\cover\a1.awk:2.3,6.30 5 1`
+		parts := strings.Split(line, ":") // on Windows, line can be `D:\a\goawk\goawk\testdata\cover\a1.awk:2.3,6.30 5 1`
 		path := strings.Join(parts[:len(parts)-1], ":")
 		data := parts[len(parts)-1]
 		if !filepath.IsAbs(path) {
