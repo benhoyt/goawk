@@ -671,13 +671,7 @@ func (p *interp) executeAll() (status int, err error) {
 	// Execute the program: BEGIN, then pattern/actions, then END
 	err = p.execute(p.program.Compiled.Begin)
 	if err != nil && err != errExit {
-		if p.checkCtx {
-			ctxErr := p.checkContextNow()
-			if ctxErr != nil {
-				return 0, ctxErr
-			}
-		}
-		return 0, err
+		return 0, p.contextError(err)
 	}
 	if len(p.program.Compiled.Actions) == 0 && len(p.program.Compiled.End) == 0 {
 		return p.exitStatus, nil // only BEGIN specified, don't process input
@@ -685,26 +679,25 @@ func (p *interp) executeAll() (status int, err error) {
 	if err != errExit {
 		err = p.execActions(p.program.Compiled.Actions)
 		if err != nil && err != errExit {
-			if p.checkCtx {
-				ctxErr := p.checkContextNow()
-				if ctxErr != nil {
-					return 0, ctxErr
-				}
-			}
-			return 0, err
+			return 0, p.contextError(err)
 		}
 	}
 	err = p.execute(p.program.Compiled.End)
 	if err != nil && err != errExit {
-		if p.checkCtx {
-			ctxErr := p.checkContextNow()
-			if ctxErr != nil {
-				return 0, ctxErr
-			}
-		}
-		return 0, err
+		return 0, p.contextError(err)
 	}
 	return p.exitStatus, nil
+}
+
+// If the execution context has been cancelled, return its error rather than
+// err, as the cancellation is most likely what caused err.
+func (p *interp) contextError(err error) error {
+	if p.checkCtx {
+		if ctxErr := p.checkContextNow(); ctxErr != nil {
+			return ctxErr
+		}
+	}
+	return err
 }
 
 // Exec provides a simple way to parse and execute an AWK program
