@@ -11,6 +11,40 @@ import (
 	"github.com/benhoyt/goawk/lexer"
 )
 
+func TestEOFPosition(t *testing.T) {
+	tests := []struct {
+		input string
+		pos   string
+	}{
+		{"", "1:1"},
+		{"x", "1:2"},
+		{"x\n", "1:2"},
+		{"x\r\n", "1:2"},
+		{"\n", "1:1"},
+		{"x\ny", "2:2"},
+		{"x\ny\n", "2:2"},
+		{"x\n\n", "2:1"},
+		{"x\n# comment\n", "2:10"},
+	}
+	for _, test := range tests {
+		t.Run(test.input, func(t *testing.T) {
+			l := lexer.NewLexer([]byte(test.input))
+			for {
+				pos, tok, _ := l.Scan()
+				if tok == lexer.EOF {
+					if pos.String() != test.pos {
+						t.Fatalf("expected EOF at %s, got %s", test.pos, pos)
+					}
+					return
+				}
+				if tok == lexer.ILLEGAL {
+					t.Fatalf("unexpected ILLEGAL token at %s", pos)
+				}
+			}
+		})
+	}
+}
+
 func TestLexer(t *testing.T) {
 	tests := []struct {
 		input  string

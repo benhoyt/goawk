@@ -16,13 +16,14 @@ import (
 // Lexer tokenizes a byte string of AWK source code. Use NewLexer to
 // actually create a lexer, and Scan() or ScanRegex() to get tokens.
 type Lexer struct {
-	src      []byte
-	offset   int
-	ch       byte
-	pos      Position
-	nextPos  Position
-	hadSpace bool
-	lastTok  Token
+	src        []byte
+	offset     int
+	ch         byte
+	pos        Position
+	nextPos    Position
+	newlinePos Position // position of most recent newline
+	hadSpace   bool
+	lastTok    Token
 }
 
 // Position stores the source line and column where a token starts.
@@ -94,7 +95,12 @@ func (l *Lexer) scan() (Position, Token, string) {
 		}
 	}
 	if l.ch == 0 {
-		// l.next() reached end of input
+		// l.next() reached end of input. If the source ends with a
+		// newline, report EOF at that newline (the end of the last line)
+		// rather than at the start of the nonexistent line after it.
+		if len(l.src) > 0 && l.src[len(l.src)-1] == '\n' {
+			return l.newlinePos, EOF, ""
+		}
 		return l.pos, EOF, ""
 	}
 
@@ -352,6 +358,7 @@ func (l *Lexer) next() {
 	}
 	ch := l.src[l.offset]
 	if ch == '\n' {
+		l.newlinePos = l.nextPos
 		l.nextPos.Line++
 		l.nextPos.Column = 1
 	} else if ch != '\r' {

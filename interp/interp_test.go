@@ -273,6 +273,11 @@ BEGIN {
 	{`BEGIN { a["x"]; "y" in a; for (k in a) print k, a[k] }`, "", "x \n", "", ""},
 	{`BEGIN { a[] }`, "", "", "parse error at 1:11: expected expression instead of ]", "syntax error"},
 	{`BEGIN { delete a[] }`, "", "", "parse error at 1:18: expected expression instead of ]", "syntax error"},
+	{"BEGIN {", "", "", "parse error at 1:8: expected } instead of EOF", "end of string"},
+	{"BEGIN {\n", "", "", "parse error at 1:8: expected } instead of EOF", "end of string"},
+	{"BEGIN {\r\n", "", "", "parse error at 1:8: expected } instead of EOF", "end of string"},
+	{"BEGIN {\nx = 1\n", "", "", "parse error at 2:6: expected } instead of EOF", "end of string"},
+	{"BEGIN {\n\n", "", "", "parse error at 2:1: expected } instead of EOF", "end of string"},
 	{`BEGIN { a["x"] = 3; a["y"] = 4; delete a; for (k in a) print k, a[k] }`, "", "", "", ""},
 	{`function f(a) { print "x" in a, "y" in a }  BEGIN { b["x"] = 3; f(b) }`, "", "1 0\n", "", ""},
 
