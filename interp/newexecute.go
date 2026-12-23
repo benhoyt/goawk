@@ -49,17 +49,7 @@ func New(program *parser.Program) (*Interpreter, error) {
 // Note that config.Funcs must be the same value provided to
 // parser.ParseProgram, and must not change between calls to Execute.
 func (p *Interpreter) Execute(config *Config) (int, error) {
-	p.interp.resetCore()
-	p.interp.checkCtx = false
-	p.interp.ctx = context.Background()
-	p.interp.ctxDone = nil
-
-	err := p.interp.setExecuteConfig(config)
-	if err != nil {
-		return 0, err
-	}
-
-	return p.interp.executeAll()
+	return p.ExecuteContext(context.Background(), config)
 }
 
 // Array returns a map representing the items in the named AWK array. AWK
