@@ -174,6 +174,7 @@ const (
 	initialStackSize = 100
 	outputBufSize    = 64 * 1024
 	inputBufSize     = 64 * 1024
+	initialRandSeed  = 1.0 // seed before srand is called, as in most other AWKs
 )
 
 // NewlineMode specifies how newline characters are handled when reading or
@@ -478,6 +479,17 @@ func newInterp(program *parser.Program) *interp {
 	p.resetVars()
 
 	return p
+}
+
+// Set the random number generator's seed (as srand does).
+func (p *interp) seedRandom(seed float64) {
+	p.randSeed = seed
+	p.random.Seed(randSeedBits(seed))
+}
+
+// Convert an AWK seed value to the int64 seed for the rand package.
+func randSeedBits(seed float64) int64 {
+	return int64(math.Float64bits(seed))
 }
 
 func (p *interp) setExecuteConfig(config *Config) error {

@@ -4,7 +4,6 @@ package interp
 
 import (
 	"context"
-	"math"
 
 	"github.com/benhoyt/goawk/internal/resolver"
 	"github.com/benhoyt/goawk/parser"
@@ -160,20 +159,6 @@ func (p *Interpreter) ResetVars() {
 // a relatively CPU-intensive operation.
 func (p *Interpreter) ResetRand() {
 	p.interp.seedRandom(initialRandSeed)
-}
-
-// The random number generator's seed before srand is called, as in other AWKs.
-const initialRandSeed = 1.0
-
-// Set the random number generator's seed (as srand does).
-func (p *interp) seedRandom(seed float64) {
-	p.randSeed = seed
-	p.random.Seed(randSeedBits(seed))
-}
-
-// Convert an AWK seed value to the int64 seed for the rand package.
-func randSeedBits(seed float64) int64 {
-	return int64(math.Float64bits(seed))
 }
 
 // ExecuteContext is like Execute, but takes a context to allow the caller to
