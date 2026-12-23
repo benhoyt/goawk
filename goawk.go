@@ -50,7 +50,7 @@ import (
 
 const (
 	version    = "v1.34.0"
-	copyright  = "GoAWK " + version + " - Copyright (c) 2022 Ben Hoyt"
+	copyright  = "GoAWK " + version + " - Copyright (c) 2026 Ben Hoyt"
 	shortUsage = "usage: goawk [-F fs] [-v var=value] [-f progfile | 'prog'] [file ...]"
 	longUsage  = `Standard AWK arguments:
   --csv             enable CSV input mode; equivalent to "-i csv"
@@ -105,6 +105,26 @@ func main() {
 	newlineOutput := interp.SmartNewlineMode
 
 	var i int
+
+	// argValue returns the value of the flag at os.Args[i], advancing i if the
+	// value is in the next arg ("-F x" or "-name x"). It may also be in the
+	// same arg: "-Fx" for single-letter flags, "-name=x" for longer ones.
+	argValue := func(flag string) string {
+		arg := os.Args[i]
+		if arg == flag {
+			if i+1 >= len(os.Args) {
+				errorExitf("flag needs an argument: %s", flag)
+			}
+			i++
+			return os.Args[i]
+		}
+		val := arg[len(flag):]
+		if len(flag) > 2 {
+			val = strings.TrimPrefix(val, "=")
+		}
+		return val
+	}
+
 argsLoop:
 	for i = 1; i < len(os.Args); i++ {
 		// Stop on explicit end of args or first arg not prefixed with "-"
@@ -117,128 +137,61 @@ argsLoop:
 			break
 		}
 
-		switch arg {
-		case "-covermode":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -covermode")
-			}
-			i++
-			coverMode = coverModeFromString(os.Args[i])
-		case "-coverprofile":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -coverprofile")
-			}
-			i++
-			coverProfile = os.Args[i]
-		case "-coverappend":
+		// Flags without values must come first, so that, for example,
+		// "-version" is matched before the "-v" prefix.
+		switch {
+		case arg == "-coverappend":
 			coverAppend = true
-		case "-E":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -E")
-			}
-			i++
-			progFiles = append(progFiles, os.Args[i])
-			noArgVars = true
-			i++
-			break argsLoop
-		case "-F":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -F")
-			}
-			i++
-			fieldSep = os.Args[i]
-		case "-f":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -f")
-			}
-			i++
-			progFiles = append(progFiles, os.Args[i])
-		case "-v":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -v")
-			}
-			i++
-			vars = append(vars, os.Args[i])
-		case "-cpuprofile":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -cpuprofile")
-			}
-			i++
-			cpuProfile = os.Args[i]
-		case "-csv", "--csv":
+		case arg == "-csv" || arg == "--csv":
 			inputMode = "csv"
-		case "-c":
+		case arg == "-c":
 			useChars = true
-		case "-d":
+		case arg == "-d":
 			debug = true
-		case "-da":
+		case arg == "-da":
 			debugAsm = true
-		case "-dt":
+		case arg == "-dt":
 			debugTypes = true
-		case "-H":
+		case arg == "-H":
 			header = true
-		case "-h", "--help":
+		case arg == "-h" || arg == "--help":
 			fmt.Printf("%s\n\n%s\n\n%s", copyright, shortUsage, longUsage)
 			os.Exit(0)
-		case "-i":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -i")
-			}
-			i++
-			inputMode = os.Args[i]
-		case "-memprofile":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -memprofile")
-			}
-			i++
-			memProfile = os.Args[i]
-		case "-o":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -o")
-			}
-			i++
-			outputMode = os.Args[i]
-		case "-N":
-			if i+1 >= len(os.Args) {
-				errorExitf("flag needs an argument: -N")
-			}
-			i++
-			newlineOutput = newlineModeFromString(os.Args[i])
-		case "-version", "--version":
+		case arg == "-version" || arg == "--version":
 			fmt.Println(version)
 			os.Exit(0)
+
+		// And now flags with values
+		case arg == "-covermode" || strings.HasPrefix(arg, "-covermode="):
+			coverMode = coverModeFromString(argValue("-covermode"))
+		case arg == "-coverprofile" || strings.HasPrefix(arg, "-coverprofile="):
+			coverProfile = argValue("-coverprofile")
+		case arg == "-cpuprofile" || strings.HasPrefix(arg, "-cpuprofile="):
+			cpuProfile = argValue("-cpuprofile")
+		case arg == "-memprofile" || strings.HasPrefix(arg, "-memprofile="):
+			memProfile = argValue("-memprofile")
+		case strings.HasPrefix(arg, "-E"):
+			progFiles = append(progFiles, argValue("-E"))
+			noArgVars = true
+			i++ // skip past progfile arg, as break bypasses the loop's i++
+			break argsLoop
+		case strings.HasPrefix(arg, "-F"):
+			fieldSep = argValue("-F")
+		case strings.HasPrefix(arg, "-f"):
+			progFiles = append(progFiles, argValue("-f"))
+		case strings.HasPrefix(arg, "-i"):
+			inputMode = argValue("-i")
+		case strings.HasPrefix(arg, "-N"):
+			newlineOutput = newlineModeFromString(argValue("-N"))
+		case strings.HasPrefix(arg, "-o"):
+			outputMode = argValue("-o")
+		case strings.HasPrefix(arg, "-v"):
+			vars = append(vars, argValue("-v"))
 		default:
-			switch {
-			case strings.HasPrefix(arg, "-E"):
-				progFiles = append(progFiles, arg[2:])
-				noArgVars = true
-				i++
-				break argsLoop
-			case strings.HasPrefix(arg, "-F"):
-				fieldSep = arg[2:]
-			case strings.HasPrefix(arg, "-f"):
-				progFiles = append(progFiles, arg[2:])
-			case strings.HasPrefix(arg, "-i"):
-				inputMode = arg[2:]
-			case strings.HasPrefix(arg, "-o"):
-				outputMode = arg[2:]
-			case strings.HasPrefix(arg, "-v"):
-				vars = append(vars, arg[2:])
-			case strings.HasPrefix(arg, "-N"):
-				newlineOutput = newlineModeFromString(arg[2:])
-			case strings.HasPrefix(arg, "-cpuprofile="):
-				cpuProfile = arg[len("-cpuprofile="):]
-			case strings.HasPrefix(arg, "-memprofile="):
-				memProfile = arg[len("-memprofile="):]
-			case strings.HasPrefix(arg, "-covermode="):
-				coverMode = coverModeFromString(arg[len("-covermode="):])
-			case strings.HasPrefix(arg, "-coverprofile="):
-				coverProfile = arg[len("-coverprofile="):]
-			default:
-				errorExitf("flag provided but not defined: %s", arg)
-			}
+			errorExitf("flag provided but not defined: %s", arg)
 		}
 	}
+
 	if coverProfile != "" && coverMode == cover.ModeUnspecified {
 		coverMode = cover.ModeSet
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -351,6 +352,8 @@ func TestCommandLine(t *testing.T) {
 		{[]string{"-F", ",", `{ print $1, $3 }`}, "1,2,3\n4,5,6", "1 3\n4 6\n", ""},
 		{[]string{"-F", ",", `{ print $1, $3 }`}, "1,2,3\n4,5,6", "1 3\n4 6\n", ""},
 		{[]string{"-F,", `{ print $1, $3 }`}, "1,2,3\n4,5,6", "1 3\n4 6\n", ""},
+		{[]string{"-F=", `{ print $2 }`}, "a=b", "b\n", ""},
+		{[]string{"-F", "=", `{ print $2 }`}, "a=b", "b\n", ""},
 
 		// Assigning other variables with -v
 		{[]string{"-v", "OFS=.", `{ print $1, $3 }`}, "1 2 3\n4 5 6", "1.3\n4.6\n", ""},
@@ -625,6 +628,18 @@ func TestGoAWKSpecificOptions(t *testing.T) {
 		{[]string{"-iabc", `{}`}, "", "", "invalid input mode \"abc\"\n"},
 		{[]string{"-oxyz", `{}`}, "", "", "invalid output mode \"xyz\"\n"},
 		{[]string{"-H", `{}`}, "", "", "-H only allowed together with -i\n"},
+
+		// Argument handling
+		{[]string{"-E"}, "", "", "flag needs an argument: -E\n"},
+		{[]string{"-i"}, "", "", "flag needs an argument: -i\n"},
+		{[]string{"-o"}, "", "", "flag needs an argument: -o\n"},
+		{[]string{"-N"}, "", "", "flag needs an argument: -N\n"},
+		{[]string{"-cpuprofile"}, "", "", "flag needs an argument: -cpuprofile\n"},
+		{[]string{"-memprofile"}, "", "", "flag needs an argument: -memprofile\n"},
+		{[]string{"-cpuprofileX", `BEGIN {}`}, "", "", "flag provided but not defined: -cpuprofileX\n"},
+		{[]string{"-coverx", `BEGIN {}`}, "", "", "flag provided but not defined: -coverx\n"},
+		{[]string{"-csvx", `BEGIN {}`}, "", "", "flag provided but not defined: -csvx\n"},
+		{[]string{"--foo", `BEGIN {}`}, "", "", "flag provided but not defined: --foo\n"},
 
 		// Chars mode (vs bytes)
 		{[]string{"-c", `BEGIN { printf "%c", 4660 }`}, "", "\u1234", ""},
@@ -939,6 +954,74 @@ func TestCoverInvalidArgs(t *testing.T) {
 			stderr = strings.TrimSpace(stderr)
 			if stderr != test.expectedError {
 				t.Fatalf("error differs, got:\n%s\nexpected:\n%s", stderr, test.expectedError)
+			}
+		})
+	}
+}
+
+func TestHelpAndVersion(t *testing.T) {
+	run := func(arg string) string {
+		t.Helper()
+		stdout, stderr, err := runGoAWK([]string{arg}, "")
+		if err != nil {
+			t.Fatalf("%s: expected no error, got %v (%q)", arg, err, stderr)
+		}
+		return stdout
+	}
+
+	help := run("-h")
+	if !strings.HasPrefix(help, "GoAWK v") || !strings.Contains(help, "usage: goawk") ||
+		!strings.Contains(help, "Standard AWK arguments:") {
+		t.Fatalf("unexpected -h output:\n%s", help)
+	}
+	if longHelp := run("--help"); longHelp != help {
+		t.Fatalf("--help output differs from -h:\n%s", longHelp)
+	}
+
+	version := run("-version")
+	if !regexp.MustCompile(`^v\d+\.\d+\.\d+\n$`).MatchString(version) {
+		t.Fatalf("unexpected -version output: %q", version)
+	}
+	if !strings.Contains(help, "GoAWK "+strings.TrimSpace(version)) {
+		t.Fatalf("-h output doesn't contain version %q", version)
+	}
+	if longVersion := run("--version"); longVersion != version {
+		t.Fatalf("--version output differs from -version: %q", longVersion)
+	}
+}
+
+func TestProfileArgs(t *testing.T) {
+	tests := []struct {
+		args []string // profile filename is appended to last arg
+	}{
+		{[]string{"-cpuprofile", ""}},
+		{[]string{"-cpuprofile="}},
+		{[]string{"-memprofile", ""}},
+		{[]string{"-memprofile="}},
+		{[]string{"-coverprofile", ""}},
+		{[]string{"-coverprofile="}},
+	}
+
+	for _, test := range tests {
+		testName := strings.Join(test.args, " ")
+		t.Run(testName, func(t *testing.T) {
+			profile := filepath.Join(t.TempDir(), "profile.out")
+			args := append([]string{}, test.args...)
+			args[len(args)-1] += profile
+			args = append(args, `BEGIN { print "x" }`)
+			stdout, stderr, err := runGoAWK(args, "")
+			if err != nil {
+				t.Fatalf("expected no error, got %v (%q)", err, stderr)
+			}
+			if stdout != "x\n" {
+				t.Fatalf("output differs, got %q, expected %q", stdout, "x\n")
+			}
+			info, err := os.Stat(profile)
+			if err != nil {
+				t.Fatalf("profile not written: %v", err)
+			}
+			if info.Size() == 0 {
+				t.Fatalf("profile is empty")
 			}
 		})
 	}
