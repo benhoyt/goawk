@@ -7,7 +7,6 @@ package parser
 import (
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -1037,7 +1036,7 @@ func (p *parser) nextRegex() string {
 		panic(p.errorf("%s", p.val))
 	}
 	regex := p.val
-	_, err := regexp.Compile(compiler.AddRegexFlags(regex))
+	_, err := compiler.CompileRegex(regex)
 	if err != nil {
 		panic(p.errorf("%v", err))
 	}

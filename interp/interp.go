@@ -911,11 +911,10 @@ func (p *interp) setSpecial(index int, v value) error {
 	case ast.V_FS:
 		p.fieldSep = p.toString(v)
 		if utf8.RuneCountInString(p.fieldSep) > 1 { // compare to interp.ensureFields
-			re, err := regexp.Compile(compiler.AddRegexFlags(p.fieldSep))
+			re, err := p.compileRegex(p.fieldSep)
 			if err != nil {
-				return newError("invalid regex %q: %s", p.fieldSep, err)
+				return err
 			}
-			re.Longest() // other awks use leftmost-longest matching
 			p.fieldSepRegex = re
 		}
 	case ast.V_OFMT:
@@ -939,11 +938,10 @@ func (p *interp) setSpecial(index int, v value) error {
 			p.recordSepRegex = regexp.MustCompile(sep)
 			p.recordSepRegex.Longest() // other awks use leftmost-longest matching
 		default:
-			re, err := regexp.Compile(compiler.AddRegexFlags(p.recordSep))
+			re, err := p.compileRegex(p.recordSep)
 			if err != nil {
-				return newError("invalid regex %q: %s", p.recordSep, err)
+				return err
 			}
-			re.Longest() // other awks use leftmost-longest matching
 			p.recordSepRegex = re
 		}
 	case ast.V_RT:
@@ -1140,11 +1138,10 @@ func (p *interp) compileRegex(regex string) (*regexp.Regexp, error) {
 	if re, ok := p.regexCache[regex]; ok {
 		return re, nil
 	}
-	re, err := regexp.Compile(compiler.AddRegexFlags(regex))
+	re, err := compiler.CompileRegex(regex)
 	if err != nil {
 		return nil, newError("invalid regex %q: %s", regex, err)
 	}
-	re.Longest() // other awks use leftmost-longest matching
 	// Dumb, non-LRU cache: just cache the first N regexes
 	if len(p.regexCache) < maxCachedRegexes {
 		p.regexCache[regex] = re
