@@ -141,23 +141,12 @@ func substrChars(s string, pos int) string {
 }
 
 func substrLengthChars(s string, pos, length int) string {
-	// Count characters till we get to pos.
-	chars := 1
-	start := 0
-	for start = range s {
-		chars++
-		if chars > pos {
-			break
-		}
-	}
-	if pos >= chars {
-		start = len(s)
-	}
+	s = substrChars(s, pos)
 
 	// Count characters from start till we reach length.
-	chars = 0
+	chars := 0
 	end := 0
-	for end = range s[start:] {
+	for end = range s {
 		chars++
 		if chars > length {
 			break
@@ -165,9 +154,6 @@ func substrLengthChars(s string, pos, length int) string {
 	}
 	if length >= chars {
 		end = len(s)
-	} else {
-		end += start
 	}
-
-	return s[start:end]
+	return s[:end]
 }

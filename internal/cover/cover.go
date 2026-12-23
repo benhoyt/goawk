@@ -57,10 +57,18 @@ func New(mode Mode, append bool, fileReader *parseutil.FileReader) *Cover {
 
 // Annotate annotates the program with coverage tracking code.
 func (cover *Cover) Annotate(prog *ast.Program) {
-	prog.Begin = cover.annotateStmtsList(prog.Begin)
-	prog.Actions = cover.annotateActions(prog.Actions)
-	prog.End = cover.annotateStmtsList(prog.End)
-	prog.Functions = cover.annotateFunctions(prog.Functions)
+	for i, stmts := range prog.Begin {
+		prog.Begin[i] = cover.annotateStmts(stmts)
+	}
+	for _, action := range prog.Actions {
+		action.Stmts = cover.annotateStmts(action.Stmts)
+	}
+	for i, stmts := range prog.End {
+		prog.End[i] = cover.annotateStmts(stmts)
+	}
+	for _, function := range prog.Functions {
+		function.Body = cover.annotateStmts(function.Body)
+	}
 }
 
 // WriteProfile writes coverage data to a file at the given path.
@@ -139,41 +147,6 @@ func dataToInts(data map[string]any) (map[int]int, error) {
 		res[ki] = int(vf)
 	}
 	return res, nil
-}
-
-func (cover *Cover) annotateActions(actions []*ast.Action) []*ast.Action {
-	if actions == nil {
-		return nil
-	}
-	res := make([]*ast.Action, 0, len(actions))
-	for _, action := range actions {
-		action.Stmts = cover.annotateStmts(action.Stmts)
-		res = append(res, action)
-	}
-	return res
-}
-
-func (cover *Cover) annotateFunctions(functions []*ast.Function) []*ast.Function {
-	if functions == nil {
-		return nil
-	}
-	res := make([]*ast.Function, 0, len(functions))
-	for _, function := range functions {
-		function.Body = cover.annotateStmts(function.Body)
-		res = append(res, function)
-	}
-	return res
-}
-
-func (cover *Cover) annotateStmtsList(stmtsList []ast.Stmts) []ast.Stmts {
-	if stmtsList == nil {
-		return nil
-	}
-	res := make([]ast.Stmts, 0, len(stmtsList))
-	for _, stmts := range stmtsList {
-		res = append(res, cover.annotateStmts(stmts))
-	}
-	return res
 }
 
 // annotateStmts takes a list of statements and adds counters to the beginning of

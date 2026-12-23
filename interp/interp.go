@@ -532,11 +532,11 @@ func (p *interp) setExecuteConfig(config *Config) error {
 	}
 
 	// Set up ARGV and other variables from config
-	argvIndex := p.arrayIndexes["ARGV"]
-	p.setArrayValue(resolver.Global, argvIndex, "0", str(config.Argv0))
+	argv := p.arrays[p.arrayIndexes["ARGV"]]
+	argv["0"] = str(config.Argv0)
 	p.argc = num(float64(len(config.Args) + 1))
 	for i, arg := range config.Args {
-		p.setArrayValue(resolver.Global, argvIndex, strconv.Itoa(i+1), numStr(arg))
+		argv[strconv.Itoa(i+1)] = numStr(arg)
 	}
 	p.noArgVars = config.NoArgVars
 	p.filenameIndex = 1
@@ -560,16 +560,16 @@ func (p *interp) setExecuteConfig(config *Config) error {
 	}
 
 	// Set up ENVIRON from config or environment variables
-	environIndex := p.arrayIndexes["ENVIRON"]
+	environ := p.arrays[p.arrayIndexes["ENVIRON"]]
 	if config.Environ != nil {
 		for i := 0; i < len(config.Environ); i += 2 {
-			p.setArrayValue(resolver.Global, environIndex, config.Environ[i], numStr(config.Environ[i+1]))
+			environ[config.Environ[i]] = numStr(config.Environ[i+1])
 		}
 	} else {
 		for _, kv := range os.Environ() {
 			key, val, ok := strings.Cut(kv, "=")
 			if ok {
-				p.setArrayValue(resolver.Global, environIndex, key, numStr(val))
+				environ[key] = numStr(val)
 			}
 		}
 	}
@@ -970,12 +970,6 @@ func (p *interp) array(scope resolver.Scope, index int) map[string]value {
 // Return local array with given index.
 func (p *interp) localArray(index int) map[string]value {
 	return p.arrays[p.localArrays[len(p.localArrays)-1][index]]
-}
-
-// Set a value in given array by key (index)
-func (p *interp) setArrayValue(scope resolver.Scope, arrayIndex int, index string, v value) {
-	array := p.array(scope, arrayIndex)
-	array[index] = v
 }
 
 // Get the value of given numbered field, equivalent to "$index"
