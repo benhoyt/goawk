@@ -913,63 +913,9 @@ func (p *interp) nextLine() (string, error) {
 				// Previous input is file, close it
 				_ = prevInput.Close()
 			}
-			if p.filenameIndex >= int(p.argc.num()) && !p.hadFiles {
-				// Moved past number of ARGV args and haven't seen
-				// any files yet, use stdin
-				p.input = p.stdin
-				p.setFile("-")
-			} else {
-				if p.filenameIndex >= int(p.argc.num()) {
-					// Done with ARGV args, all done with input
-					return "", io.EOF
-				}
-				// Fetch next filename from ARGV. Can't use
-				// getArrayValue() here as it would set the value if
-				// not present
-				index := strconv.Itoa(p.filenameIndex)
-				argvIndex := p.arrayIndexes["ARGV"]
-				argvArray := p.array(resolver.Global, argvIndex)
-				filename := p.toString(argvArray[index])
-				p.filenameIndex++
-
-				// Is it actually a var=value assignment?
-				var matches []string
-				if !p.noArgVars {
-					matches = varRegex.FindStringSubmatch(filename)
-				}
-				if len(matches) >= 3 {
-					// Yep, set variable to value and keep going
-					name, val := matches[1], matches[2]
-					// Oddly, var=value args must interpret escapes (issue #129)
-					unescaped, err := lexer.Unescape(val)
-					if err == nil {
-						val = unescaped
-					}
-					err = p.setVarByName(name, val)
-					if err != nil {
-						return "", err
-					}
-					continue
-				} else if filename == "" {
-					// ARGV arg is empty string, skip
-					p.input = nil
-					continue
-				} else if filename == "-" {
-					// ARGV arg is "-" meaning stdin
-					p.input = p.stdin
-					p.setFile("-")
-				} else {
-					// A regular file name, open it
-					if p.noFileReads {
-						return "", newError("can't read from file due to NoFileReads")
-					}
-					input, err := p.fileSystem.Open(filename)
-					if err != nil {
-						return "", err
-					}
-					p.input = input
-					p.setFile(filename)
-				}
+			err := p.openNextInput()
+			if err != nil {
+				return "", err
 			}
 			if p.inputBuffer == nil { // reuse buffer from last input file
 				p.inputBuffer = make([]byte, inputBufSize)
@@ -993,6 +939,70 @@ func (p *interp) nextLine() (string, error) {
 	p.lineNum = num(p.lineNum.num() + 1)
 	p.fileLineNum = num(p.fileLineNum.num() + 1)
 	return p.scanner.Text(), nil
+}
+
+// Set p.input to the next input file named in ARGV, handling any var=value
+// assignments along the way. If ARGV doesn't name any files, use stdin.
+// Return io.EOF when there's no more input.
+func (p *interp) openNextInput() error {
+	for p.filenameIndex < int(p.argc.num()) {
+		// Fetch next filename from ARGV. Index the map directly, as
+		// arrayGet would create the element if not present.
+		argvArray := p.array(resolver.Global, p.arrayIndexes["ARGV"])
+		filename := p.toString(argvArray[strconv.Itoa(p.filenameIndex)])
+		p.filenameIndex++
+
+		// Is it actually a var=value assignment?
+		var matches []string
+		if !p.noArgVars {
+			matches = varEqualsValueRegex.FindStringSubmatch(filename)
+		}
+		if len(matches) >= 3 {
+			// Yep, set variable to value and keep going
+			name, val := matches[1], matches[2]
+			// Oddly, var=value args must interpret escapes (issue #129)
+			unescaped, err := lexer.Unescape(val)
+			if err == nil {
+				val = unescaped
+			}
+			err = p.setVarByName(name, val)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+
+		switch filename {
+		case "":
+			// ARGV arg is empty string, skip
+			p.input = nil
+			continue
+		case "-":
+			// ARGV arg is "-" meaning stdin
+			p.input = p.stdin
+		default:
+			// A regular file name, open it
+			if p.noFileReads {
+				return newError("can't read from file due to NoFileReads")
+			}
+			input, err := p.fileSystem.Open(filename)
+			if err != nil {
+				return err
+			}
+			p.input = input
+		}
+		p.setFile(filename)
+		return nil
+	}
+
+	if p.hadFiles {
+		// Done with ARGV args, all done with input
+		return io.EOF
+	}
+	// Moved past number of ARGV args and haven't seen any files, use stdin
+	p.input = p.stdin
+	p.setFile("-")
+	return nil
 }
 
 // Write output string to given writer, producing correct line endings
