@@ -3,7 +3,6 @@
 package interp
 
 import (
-	"bufio"
 	"fmt"
 	"reflect"
 	"sort"
@@ -254,23 +253,9 @@ func (p *interp) split(s string, scope resolver.Scope, index int, sep string, se
 	var parts []string
 	switch {
 	case mode == CSVMode || mode == TSVMode:
-		// Set up for parsing a CSV/TSV record
-		splitter := csvSplitter{
-			separator: p.csvInputConfig.Separator,
-			sepLen:    utf8.RuneLen(p.csvInputConfig.Separator),
-			comment:   p.csvInputConfig.Comment,
-			fields:    &parts,
-		}
-		scanner := bufio.NewScanner(strings.NewReader(s))
-		scanner.Split(splitter.scan)
-		if p.splitBuffer == nil {
-			p.splitBuffer = make([]byte, inputBufSize)
-		}
-		scanner.Buffer(p.splitBuffer, maxRecordLength)
-
 		// Parse one record. Errors shouldn't happen, but if there is one,
 		// len(parts) will be 0.
-		scanner.Scan()
+		p.parseCSVRecord(s, &parts)
 	case !sepIsRegex && sep == " ":
 		parts = strings.Fields(s)
 	case s == "":
