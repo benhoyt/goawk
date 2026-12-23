@@ -25,6 +25,7 @@ import (
 const (
 	testsDir  = "./testdata"
 	outputDir = "./testdata/output"
+	coverDir  = "./testdata/cover"
 )
 
 var (
@@ -881,13 +882,13 @@ func TestCoverPrintAnnotatedSource(t *testing.T) {
 		t.Run(test.expectedResultFile, func(t *testing.T) {
 			args := []string{"-d", "-covermode", test.mode}
 			for _, file := range test.sourceFiles {
-				args = append(args, "-f", "testdata/cover/"+file)
+				args = append(args, "-f", filepath.Join(coverDir, file))
 			}
 			stdout, stderr, err := runGoAWK(args, "")
 			if err != nil {
 				t.Fatalf("expected no error, got %v (%q)", err, stderr)
 			}
-			expected, err := os.ReadFile("testdata/cover/" + test.expectedResultFile)
+			expected, err := os.ReadFile(filepath.Join(coverDir, test.expectedResultFile))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1018,48 +1019,33 @@ func TestCover(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.expectedCoverReport, func(t *testing.T) {
-			tempFile, err := os.CreateTemp("", "testCov*.txt")
-			if err != nil {
-				t.Fatalf("%v", err)
-			}
-			err = tempFile.Close()
-			if err != nil {
-				t.Fatalf("%v", err)
-			}
-			coverProfile := tempFile.Name()
-			defer os.Remove(coverProfile)
-
-			// make sure file doesn't exist - delete the temp file first, but use its name
-			err = os.Remove(coverProfile)
-			if err != nil {
-				t.Fatalf("%v", err)
-			}
+			coverProfile := filepath.Join(t.TempDir(), "cover.txt")
 
 			for _, run := range test.runs {
 				var args []string
 				for _, file := range run {
-					args = append(args, "-f", "testdata/cover/"+file)
+					args = append(args, "-f", filepath.Join(coverDir, file))
 				}
 				args = append(args, "-coverprofile", coverProfile)
 				args = append(args, "-covermode", test.mode)
 				if test.coverAppend {
 					args = append(args, "-coverappend")
 				}
-				_, _, err := runGoAWK(args, "")
+				_, stderr, err := runGoAWK(args, "")
 				if err != nil {
-					t.Fatalf("%v", err)
+					t.Fatalf("expected no error, got %v (%q)", err, stderr)
 				}
 			}
 
 			result, err := os.ReadFile(coverProfile)
 			if err != nil {
-				t.Fatalf("%v", err)
+				t.Fatal(err)
 			}
 			resultStr := string(normalizeNewlines(result))
 			resultStr = strings.TrimSpace(convertPathsToFilenames(t, resultStr))
-			expected, err := os.ReadFile("testdata/cover/" + test.expectedCoverReport)
+			expected, err := os.ReadFile(filepath.Join(coverDir, test.expectedCoverReport))
 			if err != nil {
-				t.Fatalf("%v", err)
+				t.Fatal(err)
 			}
 			expectedStr := strings.TrimSpace(string(normalizeNewlines(expected)))
 			if resultStr != expectedStr {
@@ -1078,14 +1064,13 @@ func convertPathsToFilenames(t *testing.T, str string) string {
 		if line == "" {
 			continue // skip empty line
 		}
-		parts := strings.Split(line, ":") // on Windows, line can be `D:\a\goawk\goawk\testdata\cover\a1.awk:2.3,6.30 5 1`
-		path := strings.Join(parts[:len(parts)-1], ":")
-		data := parts[len(parts)-1]
-		if !filepath.IsAbs(path) {
+		// on Windows, line can be `D:\a\goawk\goawk\testdata\cover\a1.awk:2.3,6.30 5 1`
+		colon := strings.LastIndexByte(line, ':')
+		if colon < 0 || !filepath.IsAbs(line[:colon]) {
 			t.Fatalf("must be absolute path in coverage report: %s", line)
 		}
 		// leave only the part with name
-		lines[i] = filepath.Base(path) + ":" + data
+		lines[i] = filepath.Base(line[:colon]) + line[colon:]
 	}
 	return strings.Join(lines, "\n")
 }
