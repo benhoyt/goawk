@@ -1065,14 +1065,12 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 
 	case compiler.BuiltinSrand:
 		prevSeed := p.randSeed
-		p.randSeed = float64(time.Now().Unix())
-		p.random.Seed(int64(math.Float64bits(p.randSeed)))
+		p.seedRandom(float64(time.Now().Unix()))
 		p.push(num(prevSeed))
 
 	case compiler.BuiltinSrandSeed:
 		prevSeed := p.randSeed
-		p.randSeed = p.peekTop().num()
-		p.random.Seed(int64(math.Float64bits(p.randSeed)))
+		p.seedRandom(p.peekTop().num())
 		p.replaceTop(num(prevSeed))
 
 	case compiler.BuiltinSubstr:
