@@ -228,6 +228,46 @@ func newSyncWriter(w io.Writer) io.Writer {
 	}
 }
 
+// newSyncReader returns a version of r that is safe for concurrent use. A
+// "cmd" | getline command is given stdin and may read it in its own goroutine
+// (os/exec copies it to the child's stdin) while the program also reads it.
+//
+// Unlike the writers, this is done up front, as the input scanners hold on
+// to the reader. Reads are buffered by the scanners, so locking is cheap.
+func newSyncReader(r io.Reader) io.Reader {
+	switch r.(type) {
+	case *syncReader:
+		return r
+	case *os.File:
+		// Reads from an *os.File are already safe for concurrent use, and
+		// os/exec gives the file itself to a child process.
+		return r
+	default:
+		return &syncReader{r: r}
+	}
+}
+
+// A syncReader serializes reads from a reader.
+type syncReader struct {
+	mu sync.Mutex
+	r  io.Reader
+}
+
+func (s *syncReader) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.r.Read(p)
+}
+
+// Close closes the underlying reader if it's an io.Closer, as closeAll
+// closes the input when done.
+func (s *syncReader) Close() error {
+	if c, ok := s.r.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
+}
+
 // A syncWriter serializes writes and flushes to a writer.
 //
 // To write a whole record, print locks mu itself and writes to w directly,
