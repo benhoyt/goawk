@@ -22,10 +22,13 @@ import (
 	"github.com/benhoyt/goawk/parser"
 )
 
+const (
+	testsDir  = "./testdata"
+	outputDir = "./testdata/output"
+)
+
 var (
 	goExe      string
-	testsDir   string
-	outputDir  string
 	awkExe     string
 	goAWKExe   string
 	writeAWK   bool
@@ -34,15 +37,18 @@ var (
 
 func TestMain(m *testing.M) {
 	flag.StringVar(&goExe, "goexe", "go", "set to override Go executable used to build goawk")
-	flag.StringVar(&testsDir, "testsdir", "./testdata", "directory with one-true-awk tests")
-	flag.StringVar(&outputDir, "outputdir", "./testdata/output", "directory for test output")
 	flag.StringVar(&awkExe, "awk", "gawk", "awk executable name")
 	flag.StringVar(&goAWKExe, "goawk", "./goawk", "goawk executable name")
 	flag.BoolVar(&writeAWK, "writeawk", false, "write expected output")
-	flag.BoolVar(&writeGoAWK, "writegoawk", true, "write Go AWK output")
+	flag.BoolVar(&writeGoAWK, "writegoawk", true, "write GoAWK output")
 	flag.Parse()
 
-	cmd := exec.Command(goExe, "build", "-ldflags=-w")
+	// On Windows, add ".exe" so exec.Command finds the binary via PATHEXT.
+	buildOutput := goAWKExe
+	if runtime.GOOS == "windows" && filepath.Ext(buildOutput) == "" {
+		buildOutput += ".exe"
+	}
+	cmd := exec.Command(goExe, "build", "-ldflags=-w", "-o", buildOutput)
 	stderr, err := cmd.CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error building goawk: %v\n%s\n", err, stderr)
@@ -66,13 +72,9 @@ func TestAWK(t *testing.T) {
 	}
 	// These programs have known different output
 	knownDifferent := map[string]bool{
+		"p.48b":     true, // because we use a different rand() algorithm
 		"t.printf2": true, // because awk is weird here (our behavior is like mawk)
-	}
-	// Can't really diff test rand() tests as we're using a totally
-	// different algorithm for random numbers
-	randTests := map[string]bool{
-		"p.48b":   true,
-		"t.randk": true,
+		"t.randk":   true, // because we use a different rand() algorithm
 	}
 	// These tests use "for (x in a)", which iterates in an undefined
 	// order (according to the spec), so sort lines before comparing.
@@ -130,10 +132,9 @@ func TestAWK(t *testing.T) {
 			}
 			output = bytes.ReplaceAll(output, []byte{0}, []byte("<00>"))
 			output = normalizeNewlines(output)
-			if randTests[info.Name()] || knownDifferent[info.Name()] {
-				// For tests that use rand(), run them to ensure they
-				// parse and interpret, but can't compare the output,
-				// so stop now
+			if knownDifferent[info.Name()] {
+				// Run these tests to ensure they parse and interpret,
+				// but we can't compare the output, so stop now
 				return
 			}
 			if sortLines[info.Name()] {
@@ -172,7 +173,7 @@ func interpGoAWK(prog *parser.Program, inputPath string) ([]byte, error) {
 	errBuf := &bytes.Buffer{}
 	config := &interp.Config{
 		Output: outBuf,
-		Error:  &concurrentWriter{w: errBuf},
+		Error:  errBuf,
 		Args:   []string{inputPath},
 	}
 	_, err := interp.ExecProgram(prog, config)
@@ -188,7 +189,7 @@ func interpGoAWKStdin(prog *parser.Program, inputPath string) ([]byte, error) {
 	config := &interp.Config{
 		Stdin:  &concurrentReader{r: bytes.NewReader(input)},
 		Output: outBuf,
-		Error:  &concurrentWriter{w: errBuf},
+		Error:  errBuf,
 		// srcdir is for "redfilnm.awk"
 		Vars: []string{"srcdir", filepath.Dir(inputPath)},
 	}
@@ -196,18 +197,6 @@ func interpGoAWKStdin(prog *parser.Program, inputPath string) ([]byte, error) {
 	result := outBuf.Bytes()
 	result = append(result, errBuf.Bytes()...)
 	return result, err
-}
-
-// Wraps a Writer but makes Write calls safe for concurrent use.
-type concurrentWriter struct {
-	w  io.Writer
-	mu sync.Mutex
-}
-
-func (w *concurrentWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.w.Write(p)
 }
 
 // Wraps a Reader but makes Read calls safe for concurrent use.
@@ -583,6 +572,7 @@ func TestWildcards(t *testing.T) {
 }
 
 func TestFILENAME(t *testing.T) {
+	// We chdir into testdata/filename so FILENAME is "10", not a path, so adjust relative goAWKExe.
 	origGoAWKExe := goAWKExe
 	goAWKExe = "../../" + goAWKExe
 	defer func() { goAWKExe = origGoAWKExe }()
