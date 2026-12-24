@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,17 +14,20 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/benhoyt/goawk/interp"
 	"github.com/benhoyt/goawk/parser"
 )
 
+const (
+	testsDir  = "./testdata"
+	outputDir = "./testdata/output"
+	coverDir  = "./testdata/cover"
+)
+
 var (
 	goExe      string
-	testsDir   string
-	outputDir  string
 	awkExe     string
 	goAWKExe   string
 	writeAWK   bool
@@ -34,15 +36,18 @@ var (
 
 func TestMain(m *testing.M) {
 	flag.StringVar(&goExe, "goexe", "go", "set to override Go executable used to build goawk")
-	flag.StringVar(&testsDir, "testsdir", "./testdata", "directory with one-true-awk tests")
-	flag.StringVar(&outputDir, "outputdir", "./testdata/output", "directory for test output")
 	flag.StringVar(&awkExe, "awk", "gawk", "awk executable name")
 	flag.StringVar(&goAWKExe, "goawk", "./goawk", "goawk executable name")
 	flag.BoolVar(&writeAWK, "writeawk", false, "write expected output")
-	flag.BoolVar(&writeGoAWK, "writegoawk", true, "write Go AWK output")
+	flag.BoolVar(&writeGoAWK, "writegoawk", true, "write GoAWK output")
 	flag.Parse()
 
-	cmd := exec.Command(goExe, "build", "-ldflags=-w")
+	// On Windows, add ".exe" so exec.Command finds the binary via PATHEXT.
+	buildOutput := goAWKExe
+	if runtime.GOOS == "windows" && filepath.Ext(buildOutput) == "" {
+		buildOutput += ".exe"
+	}
+	cmd := exec.Command(goExe, "build", "-ldflags=-w", "-o", buildOutput)
 	stderr, err := cmd.CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error building goawk: %v\n%s\n", err, stderr)
@@ -66,13 +71,9 @@ func TestAWK(t *testing.T) {
 	}
 	// These programs have known different output
 	knownDifferent := map[string]bool{
-		"t.printf2": true, // because awk is weird here (our behavior is like mawk)
-	}
-	// Can't really diff test rand() tests as we're using a totally
-	// different algorithm for random numbers
-	randTests := map[string]bool{
-		"p.48b":   true,
-		"t.randk": true,
+		"p.48b":     true, // because we use a different rand() algorithm
+		"t.printf2": true, // %c >255 differs from gawk in UTF-8 locales (we're like mawk)
+		"t.randk":   true, // because we use a different rand() algorithm
 	}
 	// These tests use "for (x in a)", which iterates in an undefined
 	// order (according to the spec), so sort lines before comparing.
@@ -130,10 +131,9 @@ func TestAWK(t *testing.T) {
 			}
 			output = bytes.ReplaceAll(output, []byte{0}, []byte("<00>"))
 			output = normalizeNewlines(output)
-			if randTests[info.Name()] || knownDifferent[info.Name()] {
-				// For tests that use rand(), run them to ensure they
-				// parse and interpret, but can't compare the output,
-				// so stop now
+			if knownDifferent[info.Name()] {
+				// Run these tests to ensure they parse and interpret,
+				// but we can't compare the output, so stop now
 				return
 			}
 			if sortLines[info.Name()] {
@@ -145,7 +145,7 @@ func TestAWK(t *testing.T) {
 					t.Fatalf("error writing goawk output: %v", err)
 				}
 			}
-			if string(output) != string(expected) {
+			if !bytes.Equal(output, expected) {
 				t.Fatalf("output differs, run: git diff %s", outputPath)
 			}
 		})
@@ -160,11 +160,7 @@ func parseGoAWK(srcPath string) (*parser.Program, error) {
 	if err != nil {
 		return nil, err
 	}
-	prog, err := parser.ParseProgram(src, nil)
-	if err != nil {
-		return nil, err
-	}
-	return prog, nil
+	return parser.ParseProgram(src, nil)
 }
 
 func interpGoAWK(prog *parser.Program, inputPath string) ([]byte, error) {
@@ -172,7 +168,7 @@ func interpGoAWK(prog *parser.Program, inputPath string) ([]byte, error) {
 	errBuf := &bytes.Buffer{}
 	config := &interp.Config{
 		Output: outBuf,
-		Error:  &concurrentWriter{w: errBuf},
+		Error:  errBuf,
 		Args:   []string{inputPath},
 	}
 	_, err := interp.ExecProgram(prog, config)
@@ -188,7 +184,7 @@ func interpGoAWKStdin(prog *parser.Program, inputPath string) ([]byte, error) {
 	config := &interp.Config{
 		Stdin:  bytes.NewReader(input),
 		Output: outBuf,
-		Error:  &concurrentWriter{w: errBuf},
+		Error:  errBuf,
 		// srcdir is for "redfilnm.awk"
 		Vars: []string{"srcdir", filepath.Dir(inputPath)},
 	}
@@ -196,18 +192,6 @@ func interpGoAWKStdin(prog *parser.Program, inputPath string) ([]byte, error) {
 	result := outBuf.Bytes()
 	result = append(result, errBuf.Bytes()...)
 	return result, err
-}
-
-// Wraps a Writer but makes Write calls safe for concurrent use.
-type concurrentWriter struct {
-	w  io.Writer
-	mu sync.Mutex
-}
-
-func (w *concurrentWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.w.Write(p)
 }
 
 func sortedLines(data []byte) []byte {
@@ -571,6 +555,7 @@ func TestWildcards(t *testing.T) {
 }
 
 func TestFILENAME(t *testing.T) {
+	// Run in testdata/filename so FILENAME is "10" (not a path); relative goAWKExe needs adjusting.
 	origGoAWKExe := goAWKExe
 	goAWKExe = "../../" + goAWKExe
 	defer func() { goAWKExe = origGoAWKExe }()
@@ -780,67 +765,53 @@ func TestCSVDocExamples(t *testing.T) {
 	}
 	defer f.Close()
 
-	var (
+	type example struct {
 		command   string
 		output    string
-		truncated bool
-		n         = 1
-	)
-	runTest := func() {
-		t.Run(fmt.Sprintf("Example%d", n), func(t *testing.T) {
-			shell := "/bin/sh"
-			if runtime.GOOS == "windows" {
-				shell = "sh"
-			}
-			cmd := exec.Command(shell, "-c", command)
-			gotBytes, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("error running %q: %v\n%s", command, err, gotBytes)
-			}
-			got := string(gotBytes)
-			if truncated {
-				numLines := strings.Count(output, "\n")
-				got = strings.Join(strings.Split(got, "\n")[:numLines], "\n") + "\n"
-			}
-			got = string(normalizeNewlines([]byte(got)))
-			if got != output {
-				t.Fatalf("error running %q\ngot:\n%s\nexpected:\n%s", command, got, output)
-			}
-		})
-		n++
+		truncated bool // output ends with "...", so only check prefix
 	}
-
+	var examples []*example
+	var current *example // nil if not in an example
 	scanner := bufio.NewScanner(f)
-	inTest := false
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "$ goawk") {
-			if inTest {
-				runTest()
-			}
-			inTest = true
-			command = "./" + line[2:]
-			output = ""
-			truncated = false
-		} else if inTest {
+			current = &example{command: shellQuote(goAWKExe) + strings.TrimPrefix(line, "$ goawk")}
+			examples = append(examples, current)
+		} else if current != nil {
 			switch line {
 			case "```", "":
-				runTest()
-				inTest = false
+				current = nil
 			case "...":
-				truncated = true
-				runTest()
-				inTest = false
+				current.truncated = true
+				current = nil
 			default:
-				output += line + "\n"
+				current.output += line + "\n"
 			}
 		}
 	}
-	if scanner.Err() != nil {
-		t.Errorf("error reading input: %v", scanner.Err())
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("error reading input: %v", err)
 	}
-	if inTest {
-		t.Error("unexpectedly in test at end of file")
+	if current != nil {
+		t.Fatal("unexpectedly in example at end of file")
+	}
+
+	for i, ex := range examples {
+		t.Run(fmt.Sprintf("Example%d", i+1), func(t *testing.T) {
+			gotBytes, err := exec.Command("sh", "-c", ex.command).CombinedOutput()
+			got := string(normalizeNewlines(gotBytes))
+			if err != nil {
+				t.Fatalf("error running %q: %v\n%s", ex.command, err, got)
+			}
+			match := got == ex.output
+			if ex.truncated {
+				match = strings.HasPrefix(got, ex.output)
+			}
+			if !match {
+				t.Fatalf("error running %q\ngot:\n%s\nexpected:\n%s", ex.command, got, ex.output)
+			}
+		})
 	}
 }
 
@@ -897,13 +868,13 @@ func TestCoverPrintAnnotatedSource(t *testing.T) {
 		t.Run(test.expectedResultFile, func(t *testing.T) {
 			args := []string{"-d", "-covermode", test.mode}
 			for _, file := range test.sourceFiles {
-				args = append(args, "-f", "testdata/cover/"+file)
+				args = append(args, "-f", filepath.Join(coverDir, file))
 			}
 			stdout, stderr, err := runGoAWK(args, "")
 			if err != nil {
 				t.Fatalf("expected no error, got %v (%q)", err, stderr)
 			}
-			expected, err := os.ReadFile("testdata/cover/" + test.expectedResultFile)
+			expected, err := os.ReadFile(filepath.Join(coverDir, test.expectedResultFile))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1034,48 +1005,33 @@ func TestCover(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.expectedCoverReport, func(t *testing.T) {
-			tempFile, err := os.CreateTemp("", "testCov*.txt")
-			if err != nil {
-				t.Fatalf("%v", err)
-			}
-			err = tempFile.Close()
-			if err != nil {
-				t.Fatalf("%v", err)
-			}
-			coverProfile := tempFile.Name()
-			defer os.Remove(coverProfile)
-
-			// make sure file doesn't exist - delete the temp file first, but use its name
-			err = os.Remove(coverProfile)
-			if err != nil {
-				t.Fatalf("%v", err)
-			}
+			coverProfile := filepath.Join(t.TempDir(), "cover.txt")
 
 			for _, run := range test.runs {
 				var args []string
 				for _, file := range run {
-					args = append(args, "-f", "testdata/cover/"+file)
+					args = append(args, "-f", filepath.Join(coverDir, file))
 				}
 				args = append(args, "-coverprofile", coverProfile)
 				args = append(args, "-covermode", test.mode)
 				if test.coverAppend {
 					args = append(args, "-coverappend")
 				}
-				_, _, err := runGoAWK(args, "")
+				_, stderr, err := runGoAWK(args, "")
 				if err != nil {
-					t.Fatalf("%v", err)
+					t.Fatalf("expected no error, got %v (%q)", err, stderr)
 				}
 			}
 
 			result, err := os.ReadFile(coverProfile)
 			if err != nil {
-				t.Fatalf("%v", err)
+				t.Fatal(err)
 			}
 			resultStr := string(normalizeNewlines(result))
 			resultStr = strings.TrimSpace(convertPathsToFilenames(t, resultStr))
-			expected, err := os.ReadFile("testdata/cover/" + test.expectedCoverReport)
+			expected, err := os.ReadFile(filepath.Join(coverDir, test.expectedCoverReport))
 			if err != nil {
-				t.Fatalf("%v", err)
+				t.Fatal(err)
 			}
 			expectedStr := strings.TrimSpace(string(normalizeNewlines(expected)))
 			if resultStr != expectedStr {
@@ -1083,6 +1039,11 @@ func TestCover(t *testing.T) {
 			}
 		})
 	}
+}
+
+// shellQuote quotes s for use as a single word in a POSIX shell command.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func convertPathsToFilenames(t *testing.T, str string) string {
@@ -1094,14 +1055,13 @@ func convertPathsToFilenames(t *testing.T, str string) string {
 		if line == "" {
 			continue // skip empty line
 		}
-		parts := strings.Split(line, ":") // on win line can be `D:\a\goawk\goawk\testdata\cover\a1.awk:2.3,6.30 5 1`
-		path := strings.Join(parts[:len(parts)-1], ":")
-		data := parts[len(parts)-1]
-		if !filepath.IsAbs(path) {
+		// on Windows, line can be `D:\a\goawk\goawk\testdata\cover\a1.awk:2.3,6.30 5 1`
+		colon := strings.LastIndexByte(line, ':')
+		if colon < 0 || !filepath.IsAbs(line[:colon]) {
 			t.Fatalf("must be absolute path in coverage report: %s", line)
 		}
 		// leave only the part with name
-		lines[i] = filepath.Base(path) + ":" + data
+		lines[i] = filepath.Base(line[:colon]) + line[colon:]
 	}
 	return strings.Join(lines, "\n")
 }
