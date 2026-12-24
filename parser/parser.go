@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/benhoyt/goawk/internal/ast"
 	"github.com/benhoyt/goawk/internal/compiler"
@@ -728,9 +727,9 @@ func (p *parser) primary() ast.Expr {
 	}
 	switch p.tok {
 	case lexer.NUMBER:
-		// AWK allows forms like "1.5e", but ParseFloat doesn't
-		s := strings.TrimRight(p.val, "eE")
-		n, _ := strconv.ParseFloat(s, 64)
+		// The lexer only produces valid float syntax, so the only possible
+		// error is "out of range" (e.g., 1e999), and n is then +Inf.
+		n, _ := strconv.ParseFloat(p.val, 64)
 		p.next()
 		return &ast.NumExpr{Value: n}
 	case lexer.STRING:
