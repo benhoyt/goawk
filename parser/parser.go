@@ -611,7 +611,10 @@ func (p *parser) cond() ast.Expr {
 		t := p.expr()
 		p.expect(lexer.COLON)
 		p.optionalNewlines()
-		f := p.expr()
+		// Not expr(), so that in print, a > or | after the false branch
+		// is a redirect, like "print c ? t : f > file" (the true branch
+		// is delimited by the colon so can contain anything).
+		f := p.assign()
 		return &ast.CondExpr{Cond: expr, True: t, False: f}
 	}
 	return expr

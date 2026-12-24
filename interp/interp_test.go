@@ -1087,6 +1087,12 @@ BEGIN { x[1]=3; f5(x); print x[1] }
 	print $0
 }`, "", "foo\nbar\n", "", ""},
 	{`BEGIN { print "x" | "cat"; close("cat"); print "y" }`, "", "x\ny\n", "", ""},
+	{`BEGIN { print 1 ? 2 : 3 | "cat"; close("cat"); print "y" }`, "", "2\ny\n", "", ""},
+	{`BEGIN { print 0 ? 1 : 0 ? 2 : 3 | "cat"; close("cat"); print "y" }`, "", "3\ny\n", "", ""},
+	{`BEGIN { printf "%s\n", 0 ? 2 : 3 | "cat"; close("cat"); print "y" }`, "", "3\ny\n", "", ""},
+	{`BEGIN { print "x", 0 ? 2 : 3 >"out"; close("out"); getline line <"out"; print line }`, "", "x 3\n", "", ""},
+	{`BEGIN { print (0 ? 2 : 3 > 1) }`, "", "1\n", "", ""},
+	{`BEGIN { print 0 ? 2 : x = 3; print x }`, "", "3\n3\n", "", ""},
 
 	// Ensure data returned by getline (in various forms) is treated as numeric string
 	{`BEGIN { getline; print($0==0) }`, "0.0", "1\n", "", ""},
