@@ -1116,6 +1116,17 @@ BEGIN { x[1]=3; f5(x); print x[1] }
 	{`{ print $0; print getline x <"-"; print x }`, "one\ntwo\n", "one\n0\n\ntwo\n0\n\n", "", ""},
 	{`BEGIN { print "x" >"-"; print "y" >"-" }`, "", "x\ny\n", "", ""},
 
+	// A nested expression (parens, call args, subscript) before ">" in a
+	// print argument must not stop ">" being parsed as a redirect.
+	{`function f(x) { return x }  BEGIN { print f(3) >"/dev/stdout" }`, "", "3\n", "", ""},
+	{`BEGIN { print (3) >"/dev/stdout" }`, "", "3\n", "", ""},
+	{`BEGIN { print (1>2) >"/dev/stdout" }`, "", "0\n", "", ""},
+	{`BEGIN { print (1) 2 >"/dev/stdout" }`, "", "12\n", "", ""},
+	{`BEGIN { a[1]=3; print a[1] >"/dev/stdout" }`, "", "3\n", "", ""},
+	{`BEGIN { print substr("abc", 2) >"/dev/stdout" }`, "", "bc\n", "", ""},
+	{`BEGIN { printf "%d\n", length("abc") >"/dev/stdout" }`, "", "3\n", "", ""},
+	{`BEGIN { print 1, (2), 3 >"/dev/stdout" }`, "", "1 2 3\n", "", ""},
+
 	// fflush() function - tests parsing and some edge cases, but not
 	// actual flushing behavior (that's partially tested in TestFlushes).
 	{`BEGIN { print fflush(); print fflush("") }`, "", "0\n0\n", "", ""},

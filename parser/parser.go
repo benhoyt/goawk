@@ -129,6 +129,7 @@ type parser struct {
 	funcName           string   // function name if parsing a func, else ""
 	loopDepth          int      // current loop depth (0 if not in any loops)
 	pendingGetlineLeft ast.Expr // saved expression to the left of |
+	inPrint            bool     // true if parsing a top-level print/printf argument
 
 	// Comma-separated "(a, b)" pseudo-expressions not yet used by print or
 	// printf, which are a syntax error if left over at the end of parsing
@@ -501,18 +502,33 @@ func (p *parser) exprList(parse func() ast.Expr) []ast.Expr {
 // Here's where things get slightly interesting: only certain
 // expression types are allowed in print/printf statements,
 // presumably so `print a, b > "file"` is a file redirect instead of
-// a greater-than comparison. So we kind of have two ways to recurse
-// down here: expr(), which parses all expressions, and printExpr(),
-// which skips PIPE GETLINE and GREATER expressions.
+// a greater-than comparison. So there are two entry points: expr(),
+// which parses all expressions, and printExpr(), which sets inPrint
+// to skip PIPE GETLINE and GREATER expressions. Nested expressions
+// (in parentheses, function arguments, and so on) go through expr()
+// again, which clears inPrint while parsing them.
 
 // Parse a single expression.
-func (p *parser) expr() ast.Expr      { return p._assign(p.getline) }
-func (p *parser) printExpr() ast.Expr { return p._assign(p.printCond) }
+func (p *parser) expr() ast.Expr { return p.exprInPrint(false) }
 
-// Parse an "expr | getline [lvalue]" expression:
+// Parse a single top-level print/printf argument.
+func (p *parser) printExpr() ast.Expr { return p.exprInPrint(true) }
+
+func (p *parser) exprInPrint(inPrint bool) ast.Expr {
+	saved := p.inPrint
+	p.inPrint = inPrint
+	expr := p.assign()
+	p.inPrint = saved
+	return expr
+}
+
+// Parse an "expr | getline [lvalue]" expression (not allowed in print):
 //
-//	assign [PIPE GETLINE [lvalue]]
+//	cond [PIPE GETLINE [lvalue]]
 func (p *parser) getline() ast.Expr {
+	if p.inPrint {
+		return p.cond()
+	}
 	// NOTE: getline is special, see https://github.com/benhoyt/goawk/pull/216
 	p.pendingGetlineLeft = nil
 	left := p.cond()
@@ -529,9 +545,9 @@ func (p *parser) getline() ast.Expr {
 //
 // An lvalue is a variable name, an array[expr] index expression, or
 // an $expr field expression.
-func (p *parser) _assign(higher func() ast.Expr) ast.Expr {
+func (p *parser) assign() ast.Expr {
 	leftPos := p.pos
-	expr := higher()
+	expr := p.getline()
 	if p.matches(lexer.ASSIGN, lexer.ADD_ASSIGN, lexer.DIV_ASSIGN, lexer.MOD_ASSIGN, lexer.MUL_ASSIGN, lexer.POW_ASSIGN, lexer.SUB_ASSIGN) {
 		_, isNamedField := expr.(*ast.NamedFieldExpr)
 		if isNamedField {
@@ -539,7 +555,7 @@ func (p *parser) _assign(higher func() ast.Expr) ast.Expr {
 		}
 		op := p.tok
 		p.next()
-		right := p._assign(higher)
+		right := p.assign()
 		if !ast.IsLValue(expr) {
 			// Partial backtracking to allow expressions like "1 && x=1",
 			// which isn't really valid, as assignments are lower-precedence
@@ -584,11 +600,8 @@ func makeAssign(left ast.Expr, op lexer.Token, right ast.Expr) ast.Expr {
 // Parse a ?: conditional expression:
 //
 //	or [QUESTION NEWLINE* cond COLON NEWLINE* cond]
-func (p *parser) cond() ast.Expr      { return p._cond(p.or) }
-func (p *parser) printCond() ast.Expr { return p._cond(p.printOr) }
-
-func (p *parser) _cond(higher func() ast.Expr) ast.Expr {
-	expr := higher()
+func (p *parser) cond() ast.Expr {
+	expr := p.or()
 	if p.tok == lexer.QUESTION {
 		p.next()
 		p.optionalNewlines()
@@ -604,23 +617,18 @@ func (p *parser) _cond(higher func() ast.Expr) ast.Expr {
 // Parse an || or expression:
 //
 //	and [OR NEWLINE* and] [OR NEWLINE* and] ...
-func (p *parser) or() ast.Expr      { return p.binaryLeft(p.and, true, lexer.OR) }
-func (p *parser) printOr() ast.Expr { return p.binaryLeft(p.printAnd, true, lexer.OR) }
+func (p *parser) or() ast.Expr { return p.binaryLeft(p.and, true, lexer.OR) }
 
 // Parse an && and expression:
 //
 //	in [AND NEWLINE* in] [AND NEWLINE* in] ...
-func (p *parser) and() ast.Expr      { return p.binaryLeft(p.in, true, lexer.AND) }
-func (p *parser) printAnd() ast.Expr { return p.binaryLeft(p.printIn, true, lexer.AND) }
+func (p *parser) and() ast.Expr { return p.binaryLeft(p.in, true, lexer.AND) }
 
 // Parse an "in" expression:
 //
 //	match [IN NAME] [IN NAME] ...
-func (p *parser) in() ast.Expr      { return p._in(p.match) }
-func (p *parser) printIn() ast.Expr { return p._in(p.printMatch) }
-
-func (p *parser) _in(higher func() ast.Expr) ast.Expr {
-	expr := higher()
+func (p *parser) in() ast.Expr {
+	expr := p.match()
 	for p.tok == lexer.IN {
 		p.next()
 		name, namePos := p.expectName()
@@ -632,33 +640,24 @@ func (p *parser) _in(higher func() ast.Expr) ast.Expr {
 // Parse a ~ match expression:
 //
 //	compare [MATCH|NOT_MATCH compare]
-func (p *parser) match() ast.Expr      { return p._match(p.compare) }
-func (p *parser) printMatch() ast.Expr { return p._match(p.printCompare) }
-
-func (p *parser) _match(higher func() ast.Expr) ast.Expr {
-	expr := higher()
+func (p *parser) match() ast.Expr {
+	expr := p.compare()
 	if p.matches(lexer.MATCH, lexer.NOT_MATCH) {
 		op := p.tok
 		p.next()
-		right := p.regexStr(higher) // Not match() as these aren't associative
+		right := p.regexStr(p.compare) // Not match() as these aren't associative
 		return &ast.BinaryExpr{Left: expr, Op: op, Right: right}
 	}
 	return expr
 }
 
-// Parse a comparison expression:
+// Parse a comparison expression (GREATER not allowed in print):
 //
 //	concat [EQUALS|NOT_EQUALS|LESS|LTE|GREATER|GTE concat]
 func (p *parser) compare() ast.Expr {
-	return p._compare(lexer.EQUALS, lexer.NOT_EQUALS, lexer.LESS, lexer.LTE, lexer.GTE, lexer.GREATER)
-}
-func (p *parser) printCompare() ast.Expr {
-	return p._compare(lexer.EQUALS, lexer.NOT_EQUALS, lexer.LESS, lexer.LTE, lexer.GTE)
-}
-
-func (p *parser) _compare(ops ...lexer.Token) ast.Expr {
 	expr := p.concat()
-	if p.matches(ops...) {
+	if p.matches(lexer.EQUALS, lexer.NOT_EQUALS, lexer.LESS, lexer.LTE, lexer.GTE) ||
+		p.tok == lexer.GREATER && !p.inPrint {
 		op := p.tok
 		p.next()
 		right := p.concat() // Not compare() as these aren't associative
