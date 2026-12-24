@@ -130,8 +130,9 @@ type parser struct {
 	loopDepth          int      // current loop depth (0 if not in any loops)
 	pendingGetlineLeft ast.Expr // saved expression to the left of |
 
-	// Variable tracking and resolving
-	multiExprs map[*ast.MultiExpr]lexer.Position // tracks comma-separated expressions
+	// Comma-separated "(a, b)" pseudo-expressions not yet used by print or
+	// printf, which are a syntax error if left over at the end of parsing
+	multiExprs map[*ast.MultiExpr]lexer.Position
 }
 
 // Parse an entire AWK program.
@@ -448,9 +449,8 @@ func (p *parser) loopStmts() ast.Stmts {
 	return ss
 }
 
-// Parse a function definition and body. As it goes, this resolves
-// the local variable indexes and tracks which parameters are array
-// parameters.
+// Parse a function definition and body. Local variables and array
+// parameters are resolved later, by the resolver.
 func (p *parser) function() *ast.Function {
 	p.next()
 	name, funcNamePos := p.expectName()
@@ -485,8 +485,8 @@ func (p *parser) function() *ast.Function {
 	return &ast.Function{Name: name, Params: params, Body: body, Pos: funcNamePos}
 }
 
-// Parse expressions separated by commas: args to print[f] or user
-// function call, or multi-dimensional index.
+// Parse expressions separated by commas: args to print[f], a
+// parenthesized "(a, b)" list, or a multi-dimensional index.
 func (p *parser) exprList(parse func() ast.Expr) []ast.Expr {
 	exprs := []ast.Expr{}
 	for !p.matches(lexer.NEWLINE, lexer.SEMICOLON, lexer.RBRACE, lexer.RBRACKET, lexer.RPAREN, lexer.GREATER, lexer.PIPE, lexer.APPEND) {
@@ -1052,14 +1052,13 @@ func (p *parser) matches(operators ...lexer.Token) bool {
 	return false
 }
 
-// Format given string and args with Sprintf and return *ParseError
-// with that message and the current position.
+// Format given string and args with Sprintf and return an
+// *ast.PositionError with that message and the current position.
 func (p *parser) errorf(format string, args ...any) error {
 	return ast.PosErrorf(p.pos, format, args...)
 }
 
-// Parse call to a user-defined function (and record call site for
-// resolving later).
+// Parse call to a user-defined function.
 func (p *parser) userCall(name string, pos lexer.Position) *ast.UserCallExpr {
 	p.expect(lexer.LPAREN)
 	args := []ast.Expr{}
