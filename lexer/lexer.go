@@ -178,20 +178,11 @@ func (l *Lexer) scan() (Position, Token, string) {
 	case '}':
 		tok = RBRACE
 	case '=':
-		tok = l.choice('=', ASSIGN, EQUALS)
+		tok = l.choice('=', EQUALS, ASSIGN)
 	case '<':
-		tok = l.choice('=', LESS, LTE)
+		tok = l.choice('=', LTE, LESS)
 	case '>':
-		switch l.ch {
-		case '=':
-			l.next()
-			tok = GTE
-		case '>':
-			l.next()
-			tok = APPEND
-		default:
-			tok = GREATER
-		}
+		tok = l.choice2('=', GTE, '>', APPEND, GREATER)
 	case '"', '\'':
 		// Note: POSIX awk spec doesn't allow single-quoted strings,
 		// but this helps with quoting, especially on Windows
@@ -215,42 +206,20 @@ func (l *Lexer) scan() (Position, Token, string) {
 	case ';':
 		tok = SEMICOLON
 	case '+':
-		switch l.ch {
-		case '+':
-			l.next()
-			tok = INCR
-		case '=':
-			l.next()
-			tok = ADD_ASSIGN
-		default:
-			tok = ADD
-		}
+		tok = l.choice2('+', INCR, '=', ADD_ASSIGN, ADD)
 	case '-':
-		switch l.ch {
-		case '-':
-			l.next()
-			tok = DECR
-		case '=':
-			l.next()
-			tok = SUB_ASSIGN
-		default:
-			tok = SUB
-		}
+		tok = l.choice2('-', DECR, '=', SUB_ASSIGN, SUB)
 	case '*':
-		switch l.ch {
-		case '*':
+		if l.ch == '*' {
 			l.next()
-			tok = l.choice('=', POW, POW_ASSIGN)
-		case '=':
-			l.next()
-			tok = MUL_ASSIGN
-		default:
-			tok = MUL
+			tok = l.choice('=', POW_ASSIGN, POW)
+		} else {
+			tok = l.choice('=', MUL_ASSIGN, MUL)
 		}
 	case '/':
-		tok = l.choice('=', DIV, DIV_ASSIGN)
+		tok = l.choice('=', DIV_ASSIGN, DIV)
 	case '%':
-		tok = l.choice('=', MOD, MOD_ASSIGN)
+		tok = l.choice('=', MOD_ASSIGN, MOD)
 	case '[':
 		tok = LBRACKET
 	case ']':
@@ -258,18 +227,9 @@ func (l *Lexer) scan() (Position, Token, string) {
 	case '\n':
 		tok = NEWLINE
 	case '^':
-		tok = l.choice('=', POW, POW_ASSIGN)
+		tok = l.choice('=', POW_ASSIGN, POW)
 	case '!':
-		switch l.ch {
-		case '=':
-			l.next()
-			tok = NOT_EQUALS
-		case '~':
-			l.next()
-			tok = NOT_MATCH
-		default:
-			tok = NOT
-		}
+		tok = l.choice2('=', NOT_EQUALS, '~', NOT_MATCH, NOT)
 	case '~':
 		tok = MATCH
 	case '?':
@@ -277,12 +237,12 @@ func (l *Lexer) scan() (Position, Token, string) {
 	case ':':
 		tok = COLON
 	case '&':
-		tok = l.choice('&', ILLEGAL, AND)
+		tok = l.choice('&', AND, ILLEGAL)
 		if tok == ILLEGAL {
 			return l.pos, ILLEGAL, "unexpected char after '&'"
 		}
 	case '|':
-		tok = l.choice('|', PIPE, OR)
+		tok = l.choice('|', OR, PIPE)
 	default:
 		tok = ILLEGAL
 		val = "unexpected char"
@@ -397,12 +357,30 @@ func hexDigit(ch byte) int {
 	}
 }
 
-func (l *Lexer) choice(ch byte, one, two Token) Token {
+// Choose between two tokens for an operator that has an optional second
+// character, such as "<" and "<=": if the next character is ch consume
+// it and return tok, otherwise return other.
+func (l *Lexer) choice(ch byte, tok, other Token) Token {
 	if l.ch == ch {
 		l.next()
-		return two
+		return tok
 	}
-	return one
+	return other
+}
+
+// Like choice, but for operators with two possible second characters:
+// if the next character is ch1 consume it and return tok1, if it's ch2
+// consume it and return tok2, otherwise return other.
+func (l *Lexer) choice2(ch1 byte, tok1 Token, ch2 byte, tok2 Token, other Token) Token {
+	switch l.ch {
+	case ch1:
+		l.next()
+		return tok1
+	case ch2:
+		l.next()
+		return tok2
+	}
+	return other
 }
 
 // PeekByte returns the next unscanned byte; used when parsing
