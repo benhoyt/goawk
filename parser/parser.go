@@ -1093,11 +1093,11 @@ func (p *parser) checkMultiExprs() {
 		return
 	}
 	// Show error on first comma-separated expression
-	min := lexer.Position{Line: 1000000000, Column: 1000000000}
+	var first lexer.Position // zero value means unset (Line starts at 1)
 	for _, pos := range p.multiExprs {
-		if pos.Line < min.Line || pos.Line == min.Line && pos.Column < min.Column {
-			min = pos
+		if first.Line == 0 || pos.Line < first.Line || pos.Line == first.Line && pos.Column < first.Column {
+			first = pos
 		}
 	}
-	panic(ast.PosErrorf(min, "unexpected comma-separated expression"))
+	panic(ast.PosErrorf(first, "unexpected comma-separated expression"))
 }
