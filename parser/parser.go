@@ -65,18 +65,18 @@ func ParseProgram(src []byte, config *ParserConfig) (prog *Program, err error) {
 		// errors internally, and they're caught here. This significantly simplifies
 		// the recursive descent calls as we don't have to check errors everywhere.
 		if r := recover(); r != nil {
-			// Convert to PositionError or re-panic
-			posError := *r.(*ast.PositionError)
-			err = &ParseError{
-				Position: posError.Position,
-				Message:  posError.Message,
+			posErr, ok := r.(*ast.PositionError)
+			if !ok {
+				panic(r) // not a parse error, re-panic
 			}
+			prog = nil
+			err = &ParseError{Position: posErr.Position, Message: posErr.Message}
 		}
 	}()
-	lex := lexer.NewLexer(src)
-	p := parser{lexer: lex}
-	p.multiExprs = make(map[*ast.MultiExpr]lexer.Position, 3)
-
+	p := parser{
+		lexer:      lexer.NewLexer(src),
+		multiExprs: make(map[*ast.MultiExpr]lexer.Position),
+	}
 	p.next() // initialize p.tok
 
 	// Parse into abstract syntax tree
@@ -88,7 +88,10 @@ func ParseProgram(src []byte, config *ParserConfig) (prog *Program, err error) {
 
 	// Compile to virtual machine code
 	prog.Compiled, err = compiler.Compile(&prog.ResolvedProgram)
-	return prog, err
+	if err != nil {
+		return nil, err
+	}
+	return prog, nil
 }
 
 // Program is the parsed and compiled representation of an entire AWK program.
