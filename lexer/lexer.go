@@ -155,24 +155,20 @@ func (l *Lexer) scan() (Position, Token, string) {
 			return l.pos, ILLEGAL, "expected digits"
 		}
 		if l.ch == 'e' || l.ch == 'E' {
-			l.next()
-			gotSign := false
-			if l.ch == '+' || l.ch == '-' {
-				gotSign = true
-				l.next()
+			// Only consume the exponent if digits follow. Per awk/gawk,
+			// "1e" is allowed and parsed as "1 e" (with "e" considered a
+			// variable), and "1e+" is parsed as "1 e + ...".
+			n := 1
+			if c := l.peek(1); c == '+' || c == '-' {
+				n = 2
 			}
-			gotDigit = false
-			for isDigit(l.ch) {
-				l.next()
-				gotDigit = true
-			}
-			// Per awk/gawk, "1e" is allowed and parsed as "1 e" (with "e"
-			// considered a variable). "1e+" is parsed as "1e + ...".
-			if !gotDigit {
-				if gotSign {
-					l.unread() // unread the '+' or '-'
+			if isDigit(l.peek(n)) {
+				for i := 0; i < n; i++ {
+					l.next()
 				}
-				l.unread() // unread the 'e' or 'E'
+				for isDigit(l.ch) {
+					l.next()
+				}
 			}
 		}
 		tok = NUMBER
@@ -368,12 +364,14 @@ func (l *Lexer) next() {
 	l.offset++
 }
 
-// Un-read the character just scanned (doesn't handle line boundaries).
-func (l *Lexer) unread() {
-	l.offset--
-	l.pos.Column--
-	l.nextPos.Column--
-	l.ch = l.src[l.offset-1]
+// Return the byte n bytes after l.ch without consuming anything, or 0
+// if that's past the end of input.
+func (l *Lexer) peek(n int) byte {
+	i := l.offset - 1 + n
+	if i >= len(l.src) {
+		return 0
+	}
+	return l.src[i]
 }
 
 func isNameStart(ch byte) bool {
