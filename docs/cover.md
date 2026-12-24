@@ -39,13 +39,13 @@ If you want to see coverage-annotated source code, use the `-d` option in additi
 ```
 $ goawk -f prog.awk -covermode set -d
 BEGIN {
-    __COVER["3"] = 1
+    __COVER[3] = 1
     print "will always run"
     if ((1 + 1) == 2) {
-        __COVER["1"] = 1
+        __COVER[1] = 1
         print "should run"
     } else {
-        __COVER["2"] = 1
+        __COVER[2] = 1
         print "won't run"
     }
 }
