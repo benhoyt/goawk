@@ -456,14 +456,12 @@ func (p *parser) function() *ast.Function {
 	p.next()
 	name, funcNamePos := p.expectName()
 	p.expect(lexer.LPAREN)
-	first := true
 	params := make([]string, 0, 7) // pre-allocate some to reduce allocations
 	locals := make(map[string]bool, 7)
 	for p.tok != lexer.RPAREN {
-		if !first {
+		if len(params) > 0 {
 			p.commaNewlines()
 		}
-		first = false
 		param := p.val
 		if param == name {
 			panic(p.errorf("can't use function name as parameter name"))
@@ -492,12 +490,10 @@ func (p *parser) function() *ast.Function {
 // function call, or multi-dimensional index.
 func (p *parser) exprList(parse func() ast.Expr) []ast.Expr {
 	exprs := []ast.Expr{}
-	first := true
 	for !p.matches(lexer.NEWLINE, lexer.SEMICOLON, lexer.RBRACE, lexer.RBRACKET, lexer.RPAREN, lexer.GREATER, lexer.PIPE, lexer.APPEND) {
-		if !first {
+		if len(exprs) > 0 {
 			p.commaNewlines()
 		}
-		first = false
 		exprs = append(exprs, parse())
 	}
 	return exprs
@@ -1067,14 +1063,12 @@ func (p *parser) errorf(format string, args ...any) error {
 func (p *parser) userCall(name string, pos lexer.Position) *ast.UserCallExpr {
 	p.expect(lexer.LPAREN)
 	args := []ast.Expr{}
-	i := 0
 	for !p.matches(lexer.NEWLINE, lexer.RPAREN) {
-		if i > 0 {
+		if len(args) > 0 {
 			p.commaNewlines()
 		}
 		arg := p.expr()
 		args = append(args, arg)
-		i++
 	}
 	p.expect(lexer.RPAREN)
 	return &ast.UserCallExpr{Name: name, Args: args, Pos: pos}
