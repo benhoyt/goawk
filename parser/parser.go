@@ -453,11 +453,6 @@ func (p *parser) loopStmts() ast.Stmts {
 // the local variable indexes and tracks which parameters are array
 // parameters.
 func (p *parser) function() *ast.Function {
-	if p.funcName != "" {
-		// Should never actually get here (FUNCTION token is only
-		// handled at the top level), but just in case.
-		panic(p.errorf("can't nest functions"))
-	}
 	p.next()
 	name, funcNamePos := p.expectName()
 	p.expect(lexer.LPAREN)
