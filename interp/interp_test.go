@@ -1118,14 +1118,15 @@ BEGIN { x[1]=3; f5(x); print x[1] }
 
 	// A nested expression (parens, call args, subscript) before ">" in a
 	// print argument must not stop ">" being parsed as a redirect.
-	{`function f(x) { return x }  BEGIN { print f(3) >"/dev/stdout" }`, "", "3\n", "", ""},
-	{`BEGIN { print (3) >"/dev/stdout" }`, "", "3\n", "", ""},
-	{`BEGIN { print (1>2) >"/dev/stdout" }`, "", "0\n", "", ""},
-	{`BEGIN { print (1) 2 >"/dev/stdout" }`, "", "12\n", "", ""},
-	{`BEGIN { a[1]=3; print a[1] >"/dev/stdout" }`, "", "3\n", "", ""},
-	{`BEGIN { print substr("abc", 2) >"/dev/stdout" }`, "", "bc\n", "", ""},
-	{`BEGIN { printf "%d\n", length("abc") >"/dev/stdout" }`, "", "3\n", "", ""},
-	{`BEGIN { print 1, (2), 3 >"/dev/stdout" }`, "", "1 2 3\n", "", ""},
+	// (Skip Gawk on Windows, as /dev/stdout doesn't exist there.)
+	{`function f(x) { return x }  BEGIN { print f(3) >"/dev/stdout" }  # !windows-gawk`, "", "3\n", "", ""},
+	{`BEGIN { print (3) >"/dev/stdout" }  # !windows-gawk`, "", "3\n", "", ""},
+	{`BEGIN { print (1>2) >"/dev/stdout" }  # !windows-gawk`, "", "0\n", "", ""},
+	{`BEGIN { print (1) 2 >"/dev/stdout" }  # !windows-gawk`, "", "12\n", "", ""},
+	{`BEGIN { a[1]=3; print a[1] >"/dev/stdout" }  # !windows-gawk`, "", "3\n", "", ""},
+	{`BEGIN { print substr("abc", 2) >"/dev/stdout" }  # !windows-gawk`, "", "bc\n", "", ""},
+	{`BEGIN { printf "%d\n", length("abc") >"/dev/stdout" }  # !windows-gawk`, "", "3\n", "", ""},
+	{`BEGIN { print 1, (2), 3 >"/dev/stdout" }  # !windows-gawk`, "", "1 2 3\n", "", ""},
 
 	// fflush() function - tests parsing and some edge cases, but not
 	// actual flushing behavior (that's partially tested in TestFlushes).
