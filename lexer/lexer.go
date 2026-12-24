@@ -124,14 +124,75 @@ func (l *Lexer) scan() (Position, Token, string) {
 		return pos, tok, val
 	}
 
-	// These are ordered by my guess at frequency of use. Should run
-	// through a corpus of real AWK programs to determine actual
-	// frequency.
 	switch ch {
+	// Single-character tokens
+	case '\n':
+		tok = NEWLINE
+	case '{':
+		tok = LBRACE
+	case '}':
+		tok = RBRACE
+	case '(':
+		tok = LPAREN
+	case ')':
+		tok = RPAREN
+	case '[':
+		tok = LBRACKET
+	case ']':
+		tok = RBRACKET
+	case ',':
+		tok = COMMA
+	case ';':
+		tok = SEMICOLON
 	case '$':
 		tok = DOLLAR
 	case '@':
 		tok = AT
+	case '?':
+		tok = QUESTION
+	case ':':
+		tok = COLON
+	case '~':
+		tok = MATCH
+
+	// Arithmetic operators and their assignment forms
+	case '+':
+		tok = l.choice2('+', INCR, '=', ADD_ASSIGN, ADD)
+	case '-':
+		tok = l.choice2('-', DECR, '=', SUB_ASSIGN, SUB)
+	case '*':
+		if l.ch == '*' {
+			l.next()
+			tok = l.choice('=', POW_ASSIGN, POW)
+		} else {
+			tok = l.choice('=', MUL_ASSIGN, MUL)
+		}
+	case '/':
+		tok = l.choice('=', DIV_ASSIGN, DIV)
+	case '%':
+		tok = l.choice('=', MOD_ASSIGN, MOD)
+	case '^':
+		tok = l.choice('=', POW_ASSIGN, POW)
+
+	// Assignment, comparison, and logical operators
+	case '=':
+		tok = l.choice('=', EQUALS, ASSIGN)
+	case '<':
+		tok = l.choice('=', LTE, LESS)
+	case '>':
+		tok = l.choice2('=', GTE, '>', APPEND, GREATER)
+	case '!':
+		tok = l.choice2('=', NOT_EQUALS, '~', NOT_MATCH, NOT)
+	case '&':
+		if l.ch != '&' {
+			return l.pos, ILLEGAL, "unexpected char after '&'"
+		}
+		l.next()
+		tok = AND
+	case '|':
+		tok = l.choice('|', OR, PIPE)
+
+	// Literals
 	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.':
 		// Avoid make/append and use l.offset directly for performance
 		start := l.offset - 2
@@ -167,16 +228,6 @@ func (l *Lexer) scan() (Position, Token, string) {
 		}
 		tok = NUMBER
 		val = string(l.src[start : l.offset-1])
-	case '{':
-		tok = LBRACE
-	case '}':
-		tok = RBRACE
-	case '=':
-		tok = l.choice('=', EQUALS, ASSIGN)
-	case '<':
-		tok = l.choice('=', LTE, LESS)
-	case '>':
-		tok = l.choice2('=', GTE, '>', APPEND, GREATER)
 	case '"', '\'':
 		// Note: POSIX awk spec doesn't allow single-quoted strings,
 		// but this helps with quoting, especially on Windows
@@ -191,53 +242,7 @@ func (l *Lexer) scan() (Position, Token, string) {
 		l.next()
 		tok = STRING
 		val = s
-	case '(':
-		tok = LPAREN
-	case ')':
-		tok = RPAREN
-	case ',':
-		tok = COMMA
-	case ';':
-		tok = SEMICOLON
-	case '+':
-		tok = l.choice2('+', INCR, '=', ADD_ASSIGN, ADD)
-	case '-':
-		tok = l.choice2('-', DECR, '=', SUB_ASSIGN, SUB)
-	case '*':
-		if l.ch == '*' {
-			l.next()
-			tok = l.choice('=', POW_ASSIGN, POW)
-		} else {
-			tok = l.choice('=', MUL_ASSIGN, MUL)
-		}
-	case '/':
-		tok = l.choice('=', DIV_ASSIGN, DIV)
-	case '%':
-		tok = l.choice('=', MOD_ASSIGN, MOD)
-	case '[':
-		tok = LBRACKET
-	case ']':
-		tok = RBRACKET
-	case '\n':
-		tok = NEWLINE
-	case '^':
-		tok = l.choice('=', POW_ASSIGN, POW)
-	case '!':
-		tok = l.choice2('=', NOT_EQUALS, '~', NOT_MATCH, NOT)
-	case '~':
-		tok = MATCH
-	case '?':
-		tok = QUESTION
-	case ':':
-		tok = COLON
-	case '&':
-		if l.ch != '&' {
-			return l.pos, ILLEGAL, "unexpected char after '&'"
-		}
-		l.next()
-		tok = AND
-	case '|':
-		tok = l.choice('|', OR, PIPE)
+
 	default:
 		tok = ILLEGAL
 		val = "unexpected char"
