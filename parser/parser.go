@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/benhoyt/goawk/internal/ast"
 	"github.com/benhoyt/goawk/internal/compiler"
@@ -65,18 +64,18 @@ func ParseProgram(src []byte, config *ParserConfig) (prog *Program, err error) {
 		// errors internally, and they're caught here. This significantly simplifies
 		// the recursive descent calls as we don't have to check errors everywhere.
 		if r := recover(); r != nil {
-			// Convert to PositionError or re-panic
-			posError := *r.(*ast.PositionError)
-			err = &ParseError{
-				Position: posError.Position,
-				Message:  posError.Message,
+			posErr, ok := r.(*ast.PositionError)
+			if !ok {
+				panic(r) // not a parse error, re-panic
 			}
+			prog = nil
+			err = &ParseError{Position: posErr.Position, Message: posErr.Message}
 		}
 	}()
-	lex := lexer.NewLexer(src)
-	p := parser{lexer: lex}
-	p.multiExprs = make(map[*ast.MultiExpr]lexer.Position, 3)
-
+	p := parser{
+		lexer:      lexer.NewLexer(src),
+		multiExprs: make(map[*ast.MultiExpr]lexer.Position),
+	}
 	p.next() // initialize p.tok
 
 	// Parse into abstract syntax tree
@@ -88,7 +87,10 @@ func ParseProgram(src []byte, config *ParserConfig) (prog *Program, err error) {
 
 	// Compile to virtual machine code
 	prog.Compiled, err = compiler.Compile(&prog.ResolvedProgram)
-	return prog, err
+	if err != nil {
+		return nil, err
+	}
+	return prog, nil
 }
 
 // Program is the parsed and compiled representation of an entire AWK program.
@@ -123,13 +125,15 @@ type parser struct {
 	val     string         // string value of last token (or "")
 
 	// Parsing state
-	inAction           bool     // true if parsing an action (false in BEGIN or END)
-	funcName           string   // function name if parsing a func, else ""
-	loopDepth          int      // current loop depth (0 if not in any loops)
-	pendingGetlineLeft ast.Expr // saved expression to the left of |
+	inAction       bool     // true if parsing an action (false in BEGIN or END)
+	funcName       string   // function name if parsing a func, else ""
+	loopDepth      int      // current loop depth (0 if not in any loops)
+	pendingPrimary ast.Expr // already-parsed expression for the next primary() call to return
+	inPrint        bool     // true if parsing a top-level print/printf argument
 
-	// Variable tracking and resolving
-	multiExprs map[*ast.MultiExpr]lexer.Position // tracks comma-separated expressions
+	// Comma-separated "(a, b)" pseudo-expressions not yet used by print or
+	// printf, which are a syntax error if left over at the end of parsing
+	multiExprs map[*ast.MultiExpr]lexer.Position
 }
 
 // Parse an entire AWK program.
@@ -254,23 +258,17 @@ func (p *parser) simpleStmt() ast.Stmt {
 		}
 		if op == lexer.PRINT {
 			return &ast.PrintStmt{Args: args, Redirect: redirect, Dest: dest, Start: startPos, End: p.pos}
-		} else {
-			if len(args) == 0 {
-				panic(p.errorf("expected printf args, got none"))
-			}
-			return &ast.PrintfStmt{Args: args, Redirect: redirect, Dest: dest, Start: startPos, End: p.pos}
 		}
+		if len(args) == 0 {
+			panic(p.errorf("expected printf args, got none"))
+		}
+		return &ast.PrintfStmt{Args: args, Redirect: redirect, Dest: dest, Start: startPos, End: p.pos}
 	case lexer.DELETE:
 		p.next()
 		name, namePos := p.expectName()
 		var index []ast.Expr
 		if p.tok == lexer.LBRACKET {
-			p.next()
-			index = p.exprList(p.expr)
-			if len(index) == 0 {
-				panic(p.errorf("expected expression instead of ]"))
-			}
-			p.expect(lexer.RBRACKET)
+			index = p.index()
 		}
 		return &ast.DeleteStmt{Array: name, ArrayPos: namePos, Index: index, Start: startPos, End: p.pos}
 	case lexer.IF, lexer.FOR, lexer.WHILE, lexer.DO, lexer.BREAK, lexer.CONTINUE, lexer.NEXT, lexer.NEXTFILE, lexer.EXIT, lexer.RETURN:
@@ -452,26 +450,18 @@ func (p *parser) loopStmts() ast.Stmts {
 	return ss
 }
 
-// Parse a function definition and body. As it goes, this resolves
-// the local variable indexes and tracks which parameters are array
-// parameters.
+// Parse a function definition and body. Local variables and array
+// parameters are resolved later, by the resolver.
 func (p *parser) function() *ast.Function {
-	if p.funcName != "" {
-		// Should never actually get here (FUNCTION token is only
-		// handled at the top level), but just in case.
-		panic(p.errorf("can't nest functions"))
-	}
 	p.next()
 	name, funcNamePos := p.expectName()
 	p.expect(lexer.LPAREN)
-	first := true
 	params := make([]string, 0, 7) // pre-allocate some to reduce allocations
 	locals := make(map[string]bool, 7)
 	for p.tok != lexer.RPAREN {
-		if !first {
+		if len(params) > 0 {
 			p.commaNewlines()
 		}
-		first = false
 		param := p.val
 		if param == name {
 			panic(p.errorf("can't use function name as parameter name"))
@@ -496,16 +486,14 @@ func (p *parser) function() *ast.Function {
 	return &ast.Function{Name: name, Params: params, Body: body, Pos: funcNamePos}
 }
 
-// Parse expressions separated by commas: args to print[f] or user
-// function call, or multi-dimensional index.
+// Parse expressions separated by commas: args to print[f], a
+// parenthesized "(a, b)" list, or a multi-dimensional index.
 func (p *parser) exprList(parse func() ast.Expr) []ast.Expr {
 	exprs := []ast.Expr{}
-	first := true
 	for !p.matches(lexer.NEWLINE, lexer.SEMICOLON, lexer.RBRACE, lexer.RBRACKET, lexer.RPAREN, lexer.GREATER, lexer.PIPE, lexer.APPEND) {
-		if !first {
+		if len(exprs) > 0 {
 			p.commaNewlines()
 		}
-		first = false
 		exprs = append(exprs, parse())
 	}
 	return exprs
@@ -514,26 +502,44 @@ func (p *parser) exprList(parse func() ast.Expr) []ast.Expr {
 // Here's where things get slightly interesting: only certain
 // expression types are allowed in print/printf statements,
 // presumably so `print a, b > "file"` is a file redirect instead of
-// a greater-than comparison. So we kind of have two ways to recurse
-// down here: expr(), which parses all expressions, and printExpr(),
-// which skips PIPE GETLINE and GREATER expressions.
+// a greater-than comparison. So there are two entry points: expr(),
+// which parses all expressions, and printExpr(), which sets inPrint
+// to skip PIPE GETLINE and GREATER expressions. Nested expressions
+// (in parentheses, function arguments, and so on) go through expr()
+// again, which clears inPrint while parsing them.
 
 // Parse a single expression.
-func (p *parser) expr() ast.Expr      { return p._assign(p.getline) }
-func (p *parser) printExpr() ast.Expr { return p._assign(p.printCond) }
+func (p *parser) expr() ast.Expr { return p.exprInPrint(false) }
 
-// Parse an "expr | getline [lvalue]" expression:
+// Parse a single top-level print/printf argument.
+func (p *parser) printExpr() ast.Expr { return p.exprInPrint(true) }
+
+func (p *parser) exprInPrint(inPrint bool) ast.Expr {
+	saved := p.inPrint
+	p.inPrint = inPrint
+	expr := p.assign()
+	p.inPrint = saved
+	return expr
+}
+
+// Parse an "expr | getline [lvalue]" expression (not allowed in print):
 //
-//	assign [PIPE GETLINE [lvalue]]
+//	cond [PIPE GETLINE [lvalue]]
+//
+// The | binds loosely on its left but the result binds tightly on its
+// right, so "cmd" | getline x + 1 means ("cmd" | getline x) + 1. To
+// handle that, the getline expression is parsed as the first operand of
+// a new cond (see https://github.com/benhoyt/goawk/pull/216).
 func (p *parser) getline() ast.Expr {
-	// NOTE: getline is special, see https://github.com/benhoyt/goawk/pull/216
-	p.pendingGetlineLeft = nil
-	left := p.cond()
-	if p.tok == lexer.PIPE {
-		p.pendingGetlineLeft = left
-		return p.cond()
+	expr := p.cond()
+	if p.tok == lexer.PIPE && !p.inPrint {
+		p.next()
+		p.expect(lexer.GETLINE)
+		target := p.optionalLValue()
+		p.pendingPrimary = &ast.GetlineExpr{Command: expr, Target: target}
+		expr = p.cond()
 	}
-	return left
+	return expr
 }
 
 // Parse an = assignment expression:
@@ -542,9 +548,9 @@ func (p *parser) getline() ast.Expr {
 //
 // An lvalue is a variable name, an array[expr] index expression, or
 // an $expr field expression.
-func (p *parser) _assign(higher func() ast.Expr) ast.Expr {
+func (p *parser) assign() ast.Expr {
 	leftPos := p.pos
-	expr := higher()
+	expr := p.getline()
 	if p.matches(lexer.ASSIGN, lexer.ADD_ASSIGN, lexer.DIV_ASSIGN, lexer.MOD_ASSIGN, lexer.MUL_ASSIGN, lexer.POW_ASSIGN, lexer.SUB_ASSIGN) {
 		_, isNamedField := expr.(*ast.NamedFieldExpr)
 		if isNamedField {
@@ -552,7 +558,7 @@ func (p *parser) _assign(higher func() ast.Expr) ast.Expr {
 		}
 		op := p.tok
 		p.next()
-		right := p._assign(higher)
+		right := p.assign()
 		if !ast.IsLValue(expr) {
 			// Partial backtracking to allow expressions like "1 && x=1",
 			// which isn't really valid, as assignments are lower-precedence
@@ -597,11 +603,8 @@ func makeAssign(left ast.Expr, op lexer.Token, right ast.Expr) ast.Expr {
 // Parse a ?: conditional expression:
 //
 //	or [QUESTION NEWLINE* cond COLON NEWLINE* cond]
-func (p *parser) cond() ast.Expr      { return p._cond(p.or) }
-func (p *parser) printCond() ast.Expr { return p._cond(p.printOr) }
-
-func (p *parser) _cond(higher func() ast.Expr) ast.Expr {
-	expr := higher()
+func (p *parser) cond() ast.Expr {
+	expr := p.or()
 	if p.tok == lexer.QUESTION {
 		p.next()
 		p.optionalNewlines()
@@ -617,23 +620,18 @@ func (p *parser) _cond(higher func() ast.Expr) ast.Expr {
 // Parse an || or expression:
 //
 //	and [OR NEWLINE* and] [OR NEWLINE* and] ...
-func (p *parser) or() ast.Expr      { return p.binaryLeft(p.and, true, lexer.OR) }
-func (p *parser) printOr() ast.Expr { return p.binaryLeft(p.printAnd, true, lexer.OR) }
+func (p *parser) or() ast.Expr { return p.binaryLeft(p.and, true, lexer.OR) }
 
 // Parse an && and expression:
 //
 //	in [AND NEWLINE* in] [AND NEWLINE* in] ...
-func (p *parser) and() ast.Expr      { return p.binaryLeft(p.in, true, lexer.AND) }
-func (p *parser) printAnd() ast.Expr { return p.binaryLeft(p.printIn, true, lexer.AND) }
+func (p *parser) and() ast.Expr { return p.binaryLeft(p.in, true, lexer.AND) }
 
 // Parse an "in" expression:
 //
 //	match [IN NAME] [IN NAME] ...
-func (p *parser) in() ast.Expr      { return p._in(p.match) }
-func (p *parser) printIn() ast.Expr { return p._in(p.printMatch) }
-
-func (p *parser) _in(higher func() ast.Expr) ast.Expr {
-	expr := higher()
+func (p *parser) in() ast.Expr {
+	expr := p.match()
 	for p.tok == lexer.IN {
 		p.next()
 		name, namePos := p.expectName()
@@ -645,33 +643,24 @@ func (p *parser) _in(higher func() ast.Expr) ast.Expr {
 // Parse a ~ match expression:
 //
 //	compare [MATCH|NOT_MATCH compare]
-func (p *parser) match() ast.Expr      { return p._match(p.compare) }
-func (p *parser) printMatch() ast.Expr { return p._match(p.printCompare) }
-
-func (p *parser) _match(higher func() ast.Expr) ast.Expr {
-	expr := higher()
+func (p *parser) match() ast.Expr {
+	expr := p.compare()
 	if p.matches(lexer.MATCH, lexer.NOT_MATCH) {
 		op := p.tok
 		p.next()
-		right := p.regexStr(higher) // Not match() as these aren't associative
+		right := p.regexStr(p.compare) // Not match() as these aren't associative
 		return &ast.BinaryExpr{Left: expr, Op: op, Right: right}
 	}
 	return expr
 }
 
-// Parse a comparison expression:
+// Parse a comparison expression (GREATER not allowed in print):
 //
 //	concat [EQUALS|NOT_EQUALS|LESS|LTE|GREATER|GTE concat]
 func (p *parser) compare() ast.Expr {
-	return p._compare(lexer.EQUALS, lexer.NOT_EQUALS, lexer.LESS, lexer.LTE, lexer.GTE, lexer.GREATER)
-}
-func (p *parser) printCompare() ast.Expr {
-	return p._compare(lexer.EQUALS, lexer.NOT_EQUALS, lexer.LESS, lexer.LTE, lexer.GTE)
-}
-
-func (p *parser) _compare(ops ...lexer.Token) ast.Expr {
 	expr := p.concat()
-	if p.matches(ops...) {
+	if p.matches(lexer.EQUALS, lexer.NOT_EQUALS, lexer.LESS, lexer.LTE, lexer.GTE) ||
+		p.tok == lexer.GREATER && !p.inPrint {
 		op := p.tok
 		p.next()
 		right := p.concat() // Not compare() as these aren't associative
@@ -720,19 +709,16 @@ func (p *parser) postIncr() ast.Expr {
 }
 
 func (p *parser) primary() ast.Expr {
-	if p.pendingGetlineLeft != nil {
-		p.expect(lexer.PIPE)
-		p.expect(lexer.GETLINE)
-		left := p.pendingGetlineLeft
-		p.pendingGetlineLeft = nil
-		target := p.optionalLValue()
-		return &ast.GetlineExpr{Command: left, Target: target}
+	if p.pendingPrimary != nil {
+		expr := p.pendingPrimary
+		p.pendingPrimary = nil
+		return expr
 	}
 	switch p.tok {
 	case lexer.NUMBER:
-		// AWK allows forms like "1.5e", but ParseFloat doesn't
-		s := strings.TrimRight(p.val, "eE")
-		n, _ := strconv.ParseFloat(s, 64)
+		// The lexer only produces valid float syntax, so the only possible
+		// error is "out of range" (e.g., 1e999), and n is then +Inf.
+		n, _ := strconv.ParseFloat(p.val, 64)
 		p.next()
 		return &ast.NumExpr{Value: n}
 	case lexer.STRING:
@@ -776,14 +762,9 @@ func (p *parser) primary() ast.Expr {
 		name, namePos := p.expectName()
 		if p.tok == lexer.LBRACKET {
 			// a[x] or a[x, y] array index expression
-			p.next()
-			index := p.exprList(p.expr)
-			if len(index) == 0 {
-				panic(p.errorf("expected expression instead of ]"))
-			}
-			p.expect(lexer.RBRACKET)
-			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: index}
-		} else if p.tok == lexer.LPAREN && !p.lexer.HadSpace() {
+			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: p.index()}
+		}
+		if p.tok == lexer.LPAREN && !p.lexer.HadSpace() {
 			// Grammar requires no space between function name and
 			// left paren for user function calls, hence the funky
 			// lexer.HadSpace() method.
@@ -869,7 +850,9 @@ func (p *parser) primary() ast.Expr {
 		p.expect(lexer.LPAREN)
 		p.expect(lexer.RPAREN)
 		return &ast.CallExpr{Func: lexer.F_RAND}
-	case lexer.F_SRAND:
+	case lexer.F_SRAND, lexer.F_FFLUSH:
+		// Functions with an optional single argument
+		op := p.tok
 		p.next()
 		p.expect(lexer.LPAREN)
 		var args []ast.Expr
@@ -877,7 +860,7 @@ func (p *parser) primary() ast.Expr {
 			args = append(args, p.expr())
 		}
 		p.expect(lexer.RPAREN)
-		return &ast.CallExpr{Func: lexer.F_SRAND, Args: args}
+		return &ast.CallExpr{Func: op, Args: args}
 	case lexer.F_LENGTH:
 		p.next()
 		var args []ast.Expr
@@ -913,15 +896,6 @@ func (p *parser) primary() ast.Expr {
 		}
 		p.expect(lexer.RPAREN)
 		return &ast.CallExpr{Func: lexer.F_SPRINTF, Args: args}
-	case lexer.F_FFLUSH:
-		p.next()
-		p.expect(lexer.LPAREN)
-		var args []ast.Expr
-		if p.tok != lexer.RPAREN {
-			args = append(args, p.expr())
-		}
-		p.expect(lexer.RPAREN)
-		return &ast.CallExpr{Func: lexer.F_FFLUSH, Args: args}
 	case lexer.F_COS, lexer.F_SIN, lexer.F_EXP, lexer.F_LOG, lexer.F_SQRT, lexer.F_INT, lexer.F_TOLOWER, lexer.F_TOUPPER, lexer.F_SYSTEM, lexer.F_CLOSE:
 		// Simple 1-argument functions
 		op := p.tok
@@ -956,13 +930,7 @@ func (p *parser) optionalLValue() ast.Expr {
 		name, namePos := p.expectName()
 		if p.tok == lexer.LBRACKET {
 			// a[x] or a[x, y] array index expression
-			p.next()
-			index := p.exprList(p.expr)
-			if len(index) == 0 {
-				panic(p.errorf("expected expression instead of ]"))
-			}
-			p.expect(lexer.RBRACKET)
-			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: index}
+			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: p.index()}
 		}
 		return &ast.VarExpr{Name: name, Pos: namePos}
 	case lexer.DOLLAR:
@@ -971,6 +939,19 @@ func (p *parser) optionalLValue() ast.Expr {
 	default:
 		return nil
 	}
+}
+
+// Parse a non-empty array index, including the brackets:
+//
+//	LBRACKET expr [COMMA NEWLINE* expr] ... RBRACKET
+func (p *parser) index() []ast.Expr {
+	p.expect(lexer.LBRACKET)
+	index := p.exprList(p.expr)
+	if len(index) == 0 {
+		panic(p.errorf("expected expression instead of ]"))
+	}
+	p.expect(lexer.RBRACKET)
+	return index
 }
 
 // Parse /.../ regex or generic expression:
@@ -1070,25 +1051,22 @@ func (p *parser) matches(operators ...lexer.Token) bool {
 	return false
 }
 
-// Format given string and args with Sprintf and return *ParseError
-// with that message and the current position.
+// Format given string and args with Sprintf and return an
+// *ast.PositionError with that message and the current position.
 func (p *parser) errorf(format string, args ...any) error {
 	return ast.PosErrorf(p.pos, format, args...)
 }
 
-// Parse call to a user-defined function (and record call site for
-// resolving later).
+// Parse call to a user-defined function.
 func (p *parser) userCall(name string, pos lexer.Position) *ast.UserCallExpr {
 	p.expect(lexer.LPAREN)
 	args := []ast.Expr{}
-	i := 0
 	for !p.matches(lexer.NEWLINE, lexer.RPAREN) {
-		if i > 0 {
+		if len(args) > 0 {
 			p.commaNewlines()
 		}
 		arg := p.expr()
 		args = append(args, arg)
-		i++
 	}
 	p.expect(lexer.RPAREN)
 	return &ast.UserCallExpr{Name: name, Args: args, Pos: pos}
@@ -1113,11 +1091,11 @@ func (p *parser) checkMultiExprs() {
 		return
 	}
 	// Show error on first comma-separated expression
-	min := lexer.Position{Line: 1000000000, Column: 1000000000}
+	var first lexer.Position // zero value means unset (Line starts at 1)
 	for _, pos := range p.multiExprs {
-		if pos.Line < min.Line || pos.Line == min.Line && pos.Column < min.Column {
-			min = pos
+		if first.Line == 0 || pos.Line < first.Line || pos.Line == first.Line && pos.Column < first.Column {
+			first = pos
 		}
 	}
-	panic(ast.PosErrorf(min, "unexpected comma-separated expression"))
+	panic(ast.PosErrorf(first, "unexpected comma-separated expression"))
 }

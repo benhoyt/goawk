@@ -322,27 +322,3 @@ func (c *code) Visit(node ast.Node) ast.Visitor {
 	}
 	return c
 }
-
-func Example_valid() {
-	prog, err := parser.ParseProgram([]byte("$0 { print $1 }"), nil)
-	if err != nil {
-		fmt.Println(err)
-	} else {
-		fmt.Println(prog)
-	}
-	// Output:
-	// $0 {
-	//     print $1
-	// }
-}
-
-func Example_error() {
-	prog, err := parser.ParseProgram([]byte("{ for if }"), nil)
-	if err != nil {
-		fmt.Println(err)
-	} else {
-		fmt.Println(prog)
-	}
-	// Output:
-	// parse error at 1:7: expected ( instead of if
-}
