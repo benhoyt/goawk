@@ -256,12 +256,11 @@ func (p *parser) simpleStmt() ast.Stmt {
 		}
 		if op == lexer.PRINT {
 			return &ast.PrintStmt{Args: args, Redirect: redirect, Dest: dest, Start: startPos, End: p.pos}
-		} else {
-			if len(args) == 0 {
-				panic(p.errorf("expected printf args, got none"))
-			}
-			return &ast.PrintfStmt{Args: args, Redirect: redirect, Dest: dest, Start: startPos, End: p.pos}
 		}
+		if len(args) == 0 {
+			panic(p.errorf("expected printf args, got none"))
+		}
+		return &ast.PrintfStmt{Args: args, Redirect: redirect, Dest: dest, Start: startPos, End: p.pos}
 	case lexer.DELETE:
 		p.next()
 		name, namePos := p.expectName()
@@ -765,7 +764,8 @@ func (p *parser) primary() ast.Expr {
 		if p.tok == lexer.LBRACKET {
 			// a[x] or a[x, y] array index expression
 			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: p.index()}
-		} else if p.tok == lexer.LPAREN && !p.lexer.HadSpace() {
+		}
+		if p.tok == lexer.LPAREN && !p.lexer.HadSpace() {
 			// Grammar requires no space between function name and
 			// left paren for user function calls, hence the funky
 			// lexer.HadSpace() method.
