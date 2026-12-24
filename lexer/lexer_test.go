@@ -74,6 +74,9 @@ func TestLexer(t *testing.T) {
 		{"42`", `1:1 number "42", 1:3 <illegal> "unexpected char"`},
 		{"0..", `1:1 number "0.", 1:4 <illegal> "expected digits"`},
 		{".", `1:2 <illegal> "expected digits"`},
+		{".5.3", `1:1 number ".5", 1:3 number ".3"`},
+		{"1.5.3", `1:1 number "1.5", 1:4 number ".3"`},
+		{".x", `1:2 <illegal> "expected digits"`},
 
 		// Misc errors
 		{"&=", `1:2 <illegal> "unexpected char after '&'"`},

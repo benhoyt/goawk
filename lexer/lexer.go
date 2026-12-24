@@ -137,22 +137,18 @@ func (l *Lexer) scan() (Position, Token, string) {
 	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.':
 		// Avoid make/append and use l.offset directly for performance
 		start := l.offset - 2
-		gotDigit := false
-		if ch != '.' {
-			gotDigit = true
+		if ch == '.' && !isDigit(l.ch) {
+			return l.pos, ILLEGAL, "expected digits"
+		}
+		for isDigit(l.ch) {
+			l.next()
+		}
+		if ch != '.' && l.ch == '.' {
+			// Fractional part after integer part, eg: "1." or "1.5"
+			l.next()
 			for isDigit(l.ch) {
 				l.next()
 			}
-			if l.ch == '.' {
-				l.next()
-			}
-		}
-		for isDigit(l.ch) {
-			gotDigit = true
-			l.next()
-		}
-		if !gotDigit {
-			return l.pos, ILLEGAL, "expected digits"
 		}
 		if l.ch == 'e' || l.ch == 'E' {
 			// Only consume the exponent if digits follow. Per awk/gawk,
