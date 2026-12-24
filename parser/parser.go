@@ -268,12 +268,7 @@ func (p *parser) simpleStmt() ast.Stmt {
 		name, namePos := p.expectName()
 		var index []ast.Expr
 		if p.tok == lexer.LBRACKET {
-			p.next()
-			index = p.exprList(p.expr)
-			if len(index) == 0 {
-				panic(p.errorf("expected expression instead of ]"))
-			}
-			p.expect(lexer.RBRACKET)
+			index = p.index()
 		}
 		return &ast.DeleteStmt{Array: name, ArrayPos: namePos, Index: index, Start: startPos, End: p.pos}
 	case lexer.IF, lexer.FOR, lexer.WHILE, lexer.DO, lexer.BREAK, lexer.CONTINUE, lexer.NEXT, lexer.NEXTFILE, lexer.EXIT, lexer.RETURN:
@@ -779,13 +774,7 @@ func (p *parser) primary() ast.Expr {
 		name, namePos := p.expectName()
 		if p.tok == lexer.LBRACKET {
 			// a[x] or a[x, y] array index expression
-			p.next()
-			index := p.exprList(p.expr)
-			if len(index) == 0 {
-				panic(p.errorf("expected expression instead of ]"))
-			}
-			p.expect(lexer.RBRACKET)
-			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: index}
+			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: p.index()}
 		} else if p.tok == lexer.LPAREN && !p.lexer.HadSpace() {
 			// Grammar requires no space between function name and
 			// left paren for user function calls, hence the funky
@@ -959,13 +948,7 @@ func (p *parser) optionalLValue() ast.Expr {
 		name, namePos := p.expectName()
 		if p.tok == lexer.LBRACKET {
 			// a[x] or a[x, y] array index expression
-			p.next()
-			index := p.exprList(p.expr)
-			if len(index) == 0 {
-				panic(p.errorf("expected expression instead of ]"))
-			}
-			p.expect(lexer.RBRACKET)
-			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: index}
+			return &ast.IndexExpr{Array: name, ArrayPos: namePos, Index: p.index()}
 		}
 		return &ast.VarExpr{Name: name, Pos: namePos}
 	case lexer.DOLLAR:
@@ -974,6 +957,19 @@ func (p *parser) optionalLValue() ast.Expr {
 	default:
 		return nil
 	}
+}
+
+// Parse a non-empty array index, including the brackets:
+//
+//	LBRACKET expr [COMMA NEWLINE* expr] ... RBRACKET
+func (p *parser) index() []ast.Expr {
+	p.expect(lexer.LBRACKET)
+	index := p.exprList(p.expr)
+	if len(index) == 0 {
+		panic(p.errorf("expected expression instead of ]"))
+	}
+	p.expect(lexer.RBRACKET)
+	return index
 }
 
 // Parse /.../ regex or generic expression:
