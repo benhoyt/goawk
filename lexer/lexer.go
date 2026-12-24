@@ -233,10 +233,11 @@ func (l *Lexer) scan() (Position, Token, string) {
 	case ':':
 		tok = COLON
 	case '&':
-		tok = l.choice('&', AND, ILLEGAL)
-		if tok == ILLEGAL {
+		if l.ch != '&' {
 			return l.pos, ILLEGAL, "unexpected char after '&'"
 		}
+		l.next()
+		tok = AND
 	case '|':
 		tok = l.choice('|', OR, PIPE)
 	default:

@@ -80,6 +80,7 @@ func TestLexer(t *testing.T) {
 
 		// Misc errors
 		{"&=", `1:2 <illegal> "unexpected char after '&'"`},
+		{"&", `1:2 <illegal> "unexpected char after '&'"`},
 	}
 	for _, test := range tests {
 		t.Run(test.input, func(t *testing.T) {
