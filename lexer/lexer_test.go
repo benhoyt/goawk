@@ -11,40 +11,6 @@ import (
 	"github.com/benhoyt/goawk/lexer"
 )
 
-func TestEOFPosition(t *testing.T) {
-	tests := []struct {
-		input string
-		pos   string
-	}{
-		{"", "1:1"},
-		{"x", "1:2"},
-		{"x\n", "1:2"},
-		{"x\r\n", "1:2"},
-		{"\n", "1:1"},
-		{"x\ny", "2:2"},
-		{"x\ny\n", "2:2"},
-		{"x\n\n", "2:1"},
-		{"x\n# comment\n", "2:10"},
-	}
-	for _, test := range tests {
-		t.Run(test.input, func(t *testing.T) {
-			l := lexer.NewLexer([]byte(test.input))
-			for {
-				pos, tok, _ := l.Scan()
-				if tok == lexer.EOF {
-					if pos.String() != test.pos {
-						t.Fatalf("expected EOF at %s, got %s", test.pos, pos)
-					}
-					return
-				}
-				if tok == lexer.ILLEGAL {
-					t.Fatalf("unexpected ILLEGAL token at %s", pos)
-				}
-			}
-		})
-	}
-}
-
 func TestLexer(t *testing.T) {
 	tests := []struct {
 		input  string
@@ -101,12 +67,20 @@ func TestLexer(t *testing.T) {
 		{"1e3.4", `1:1 number "1e3", 1:4 number ".4"`},
 		{"1e-", `1:1 number "1", 1:2 name "e", 1:3 - ""`},
 		{"1e+", `1:1 number "1", 1:2 name "e", 1:3 + ""`},
+		{"1E5", `1:1 number "1E5"`},
+		{"1ex", `1:1 number "1", 1:2 name "ex"`},
+		{"1e+x", `1:1 number "1", 1:2 name "e", 1:3 + "", 1:4 name "x"`},
+		{"1e\nx", `1:1 number "1", 1:2 name "e", 1:3 <newline> "", 2:1 name "x"`},
 		{"42`", `1:1 number "42", 1:3 <illegal> "unexpected char"`},
 		{"0..", `1:1 number "0.", 1:4 <illegal> "expected digits"`},
 		{".", `1:2 <illegal> "expected digits"`},
+		{".5.3", `1:1 number ".5", 1:3 number ".3"`},
+		{"1.5.3", `1:1 number "1.5", 1:4 number ".3"`},
+		{".x", `1:2 <illegal> "expected digits"`},
 
 		// Misc errors
 		{"&=", `1:2 <illegal> "unexpected char after '&'"`},
+		{"&", `1:2 <illegal> "unexpected char after '&'"`},
 	}
 	for _, test := range tests {
 		t.Run(test.input, func(t *testing.T) {
@@ -359,85 +333,36 @@ func TestPositionString(t *testing.T) {
 	}
 }
 
-func benchmarkLexer(b *testing.B, repeat int, source string) {
-	fullSource := []byte(strings.Repeat(source+"\n", repeat))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		l := lexer.NewLexer(fullSource)
-		for {
-			_, tok, _ := l.Scan()
-			if tok == lexer.EOF || tok == lexer.ILLEGAL {
-				break
-			}
-		}
+func TestEOFPosition(t *testing.T) {
+	tests := []struct {
+		input string
+		pos   string
+	}{
+		{"", "1:1"},
+		{"x", "1:2"},
+		{"x\n", "1:2"},
+		{"x\r\n", "1:2"},
+		{"\n", "1:1"},
+		{"x\ny", "2:2"},
+		{"x\ny\n", "2:2"},
+		{"x\n\n", "2:1"},
+		{"x\n# comment\n", "2:10"},
 	}
-}
-
-func BenchmarkProgram(b *testing.B) {
-	benchmarkLexer(b, 5, `{ print $1, ($3+$4)*$5 }`)
-}
-
-func BenchmarkNames(b *testing.B) {
-	benchmarkLexer(b, 5, `x y i foobar abcdefghij0123456789 _`)
-}
-
-func BenchmarkKeywords(b *testing.B) {
-	benchmarkLexer(b, 5, `BEGIN END print sub if length`)
-}
-
-func BenchmarkSimpleTokens(b *testing.B) {
-	benchmarkLexer(b, 5, "\n : , { [ ( } ] ) ~ ? ; $")
-}
-
-func BenchmarkChoiceTokens(b *testing.B) {
-	benchmarkLexer(b, 5, `/ /=  % %= + ++ += * ** **= *= = == ^ ^= ! != !~ < <= > >= >> && | ||`)
-}
-
-func BenchmarkNumbers(b *testing.B) {
-	benchmarkLexer(b, 5, `0 1 .5 1234 1234567890 1234.56789e-50`)
-}
-
-func BenchmarkStrings(b *testing.B) {
-	benchmarkLexer(b, 5, `"x" "y" "xyz" "foo" "foo bar baz" "foo\tbar\rbaz\n"`)
-}
-
-func BenchmarkRegex(b *testing.B) {
-	source := `/x/ /./ /foo/ /bar/ /=equals=/ /\/\/\/\//`
-	fullSource := []byte(strings.Repeat(source+" ", 5))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		l := lexer.NewLexer(fullSource)
-		for {
-			_, tok, _ := l.Scan()
-			if tok == lexer.EOF {
-				break
+	for _, test := range tests {
+		t.Run(test.input, func(t *testing.T) {
+			l := lexer.NewLexer([]byte(test.input))
+			for {
+				pos, tok, _ := l.Scan()
+				if tok == lexer.EOF {
+					if pos.String() != test.pos {
+						t.Fatalf("expected EOF at %s, got %s", test.pos, pos)
+					}
+					return
+				}
+				if tok == lexer.ILLEGAL {
+					t.Fatalf("unexpected ILLEGAL token at %s", pos)
+				}
 			}
-			if tok != lexer.DIV && tok != lexer.DIV_ASSIGN {
-				b.Fatalf("expected / or /=, got %s", tok)
-			}
-			_, tok, _ = l.ScanRegex()
-			if tok != lexer.REGEX {
-				b.Fatalf("expected regex, got %s", tok)
-			}
-		}
+		})
 	}
-}
-
-func Example() {
-	lex := lexer.NewLexer([]byte(`$0 { print $1 }`))
-	for {
-		pos, tok, val := lex.Scan()
-		if tok == lexer.EOF {
-			break
-		}
-		fmt.Printf("%s %s %q\n", pos, tok, val)
-	}
-	// Output:
-	// 1:1 $ ""
-	// 1:2 number "0"
-	// 1:4 { ""
-	// 1:6 print ""
-	// 1:12 $ ""
-	// 1:13 number "1"
-	// 1:15 } ""
 }

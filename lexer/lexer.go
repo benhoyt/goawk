@@ -43,9 +43,7 @@ func (p Position) String() string {
 // NewLexer creates a new lexer that will tokenize the given source
 // code. See the module-level example for a working example.
 func NewLexer(src []byte) *Lexer {
-	l := &Lexer{src: src}
-	l.nextPos.Line = 1
-	l.nextPos.Column = 1
+	l := &Lexer{src: src, nextPos: Position{Line: 1, Column: 1}}
 	l.next()
 	return l
 }
@@ -105,7 +103,7 @@ func (l *Lexer) scan() (Position, Token, string) {
 	}
 
 	pos := l.pos
-	tok := ILLEGAL
+	var tok Token
 	val := ""
 
 	ch := l.ch
@@ -126,76 +124,110 @@ func (l *Lexer) scan() (Position, Token, string) {
 		return pos, tok, val
 	}
 
-	// These are ordered by my guess at frequency of use. Should run
-	// through a corpus of real AWK programs to determine actual
-	// frequency.
 	switch ch {
-	case '$':
-		tok = DOLLAR
-	case '@':
-		tok = AT
-	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.':
-		// Avoid make/append and use l.offset directly for performance
-		start := l.offset - 2
-		gotDigit := false
-		if ch != '.' {
-			gotDigit = true
-			for isDigit(l.ch) {
-				l.next()
-			}
-			if l.ch == '.' {
-				l.next()
-			}
-		}
-		for isDigit(l.ch) {
-			gotDigit = true
-			l.next()
-		}
-		if !gotDigit {
-			return l.pos, ILLEGAL, "expected digits"
-		}
-		if l.ch == 'e' || l.ch == 'E' {
-			l.next()
-			gotSign := false
-			if l.ch == '+' || l.ch == '-' {
-				gotSign = true
-				l.next()
-			}
-			gotDigit = false
-			for isDigit(l.ch) {
-				l.next()
-				gotDigit = true
-			}
-			// Per awk/gawk, "1e" is allowed and parsed as "1 e" (with "e"
-			// considered a variable). "1e+" is parsed as "1e + ...".
-			if !gotDigit {
-				if gotSign {
-					l.unread() // unread the '+' or '-'
-				}
-				l.unread() // unread the 'e' or 'E'
-			}
-		}
-		tok = NUMBER
-		val = string(l.src[start : l.offset-1])
+	// Single-character tokens
+	case '\n':
+		tok = NEWLINE
 	case '{':
 		tok = LBRACE
 	case '}':
 		tok = RBRACE
-	case '=':
-		tok = l.choice('=', ASSIGN, EQUALS)
-	case '<':
-		tok = l.choice('=', LESS, LTE)
-	case '>':
-		switch l.ch {
-		case '=':
+	case '(':
+		tok = LPAREN
+	case ')':
+		tok = RPAREN
+	case '[':
+		tok = LBRACKET
+	case ']':
+		tok = RBRACKET
+	case ',':
+		tok = COMMA
+	case ';':
+		tok = SEMICOLON
+	case '$':
+		tok = DOLLAR
+	case '@':
+		tok = AT
+	case '?':
+		tok = QUESTION
+	case ':':
+		tok = COLON
+	case '~':
+		tok = MATCH
+
+	// Arithmetic operators and their assignment forms
+	case '+':
+		tok = l.choice2('+', INCR, '=', ADD_ASSIGN, ADD)
+	case '-':
+		tok = l.choice2('-', DECR, '=', SUB_ASSIGN, SUB)
+	case '*':
+		if l.ch == '*' {
 			l.next()
-			tok = GTE
-		case '>':
-			l.next()
-			tok = APPEND
-		default:
-			tok = GREATER
+			tok = l.choice('=', POW_ASSIGN, POW)
+		} else {
+			tok = l.choice('=', MUL_ASSIGN, MUL)
 		}
+	case '/':
+		tok = l.choice('=', DIV_ASSIGN, DIV)
+	case '%':
+		tok = l.choice('=', MOD_ASSIGN, MOD)
+	case '^':
+		tok = l.choice('=', POW_ASSIGN, POW)
+
+	// Assignment, comparison, and logical operators
+	case '=':
+		tok = l.choice('=', EQUALS, ASSIGN)
+	case '<':
+		tok = l.choice('=', LTE, LESS)
+	case '>':
+		tok = l.choice2('=', GTE, '>', APPEND, GREATER)
+	case '!':
+		tok = l.choice2('=', NOT_EQUALS, '~', NOT_MATCH, NOT)
+	case '&':
+		if l.ch != '&' {
+			return l.pos, ILLEGAL, "unexpected char after '&'"
+		}
+		l.next()
+		tok = AND
+	case '|':
+		tok = l.choice('|', OR, PIPE)
+
+	// Literals
+	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.':
+		// Avoid make/append and use l.offset directly for performance
+		start := l.offset - 2
+		if ch == '.' && !isDigit(l.ch) {
+			return l.pos, ILLEGAL, "expected digits"
+		}
+		for isDigit(l.ch) {
+			l.next()
+		}
+		if ch != '.' && l.ch == '.' {
+			// Fractional part after integer part, eg: "1." or "1.5"
+			l.next()
+			for isDigit(l.ch) {
+				l.next()
+			}
+		}
+		if l.ch == 'e' || l.ch == 'E' {
+			// Only consume the exponent if digits follow. Per awk/gawk,
+			// "1e" is allowed and parsed as "1 e" (with "e" considered a
+			// variable), and "1e+" is parsed as "1 e + ...".
+			n := 1
+			if c := l.peek(1); c == '+' || c == '-' {
+				n = 2
+			}
+			if isDigit(l.peek(n)) {
+				for i := 0; i < n; i++ {
+					l.next()
+				}
+				for isDigit(l.ch) {
+					l.next()
+				}
+			}
+		}
+		tok = NUMBER
+		val = string(l.src[start : l.offset-1])
 	case '"', '\'':
 		// Note: POSIX awk spec doesn't allow single-quoted strings,
 		// but this helps with quoting, especially on Windows
@@ -210,83 +242,7 @@ func (l *Lexer) scan() (Position, Token, string) {
 		l.next()
 		tok = STRING
 		val = s
-	case '(':
-		tok = LPAREN
-	case ')':
-		tok = RPAREN
-	case ',':
-		tok = COMMA
-	case ';':
-		tok = SEMICOLON
-	case '+':
-		switch l.ch {
-		case '+':
-			l.next()
-			tok = INCR
-		case '=':
-			l.next()
-			tok = ADD_ASSIGN
-		default:
-			tok = ADD
-		}
-	case '-':
-		switch l.ch {
-		case '-':
-			l.next()
-			tok = DECR
-		case '=':
-			l.next()
-			tok = SUB_ASSIGN
-		default:
-			tok = SUB
-		}
-	case '*':
-		switch l.ch {
-		case '*':
-			l.next()
-			tok = l.choice('=', POW, POW_ASSIGN)
-		case '=':
-			l.next()
-			tok = MUL_ASSIGN
-		default:
-			tok = MUL
-		}
-	case '/':
-		tok = l.choice('=', DIV, DIV_ASSIGN)
-	case '%':
-		tok = l.choice('=', MOD, MOD_ASSIGN)
-	case '[':
-		tok = LBRACKET
-	case ']':
-		tok = RBRACKET
-	case '\n':
-		tok = NEWLINE
-	case '^':
-		tok = l.choice('=', POW, POW_ASSIGN)
-	case '!':
-		switch l.ch {
-		case '=':
-			l.next()
-			tok = NOT_EQUALS
-		case '~':
-			l.next()
-			tok = NOT_MATCH
-		default:
-			tok = NOT
-		}
-	case '~':
-		tok = MATCH
-	case '?':
-		tok = QUESTION
-	case ':':
-		tok = COLON
-	case '&':
-		tok = l.choice('&', ILLEGAL, AND)
-		if tok == ILLEGAL {
-			return l.pos, ILLEGAL, "unexpected char after '&'"
-		}
-	case '|':
-		tok = l.choice('|', PIPE, OR)
+
 	default:
 		tok = ILLEGAL
 		val = "unexpected char"
@@ -368,12 +324,14 @@ func (l *Lexer) next() {
 	l.offset++
 }
 
-// Un-read the character just scanned (doesn't handle line boundaries).
-func (l *Lexer) unread() {
-	l.offset--
-	l.pos.Column--
-	l.nextPos.Column--
-	l.ch = l.src[l.offset-1]
+// Return the byte n bytes after l.ch without consuming anything, or 0
+// if that's past the end of input.
+func (l *Lexer) peek(n int) byte {
+	i := l.offset - 1 + n
+	if i >= len(l.src) {
+		return 0
+	}
+	return l.src[i]
 }
 
 func isNameStart(ch byte) bool {
@@ -399,12 +357,30 @@ func hexDigit(ch byte) int {
 	}
 }
 
-func (l *Lexer) choice(ch byte, one, two Token) Token {
+// Choose between two tokens for an operator that has an optional second
+// character, such as "<" and "<=": if the next character is ch consume
+// it and return tok, otherwise return other.
+func (l *Lexer) choice(ch byte, tok, other Token) Token {
 	if l.ch == ch {
 		l.next()
-		return two
+		return tok
 	}
-	return one
+	return other
+}
+
+// Like choice, but for operators with two possible second characters:
+// if the next character is ch1 consume it and return tok1, if it's ch2
+// consume it and return tok2, otherwise return other.
+func (l *Lexer) choice2(ch1 byte, tok1 Token, ch2 byte, tok2 Token, other Token) Token {
+	switch l.ch {
+	case ch1:
+		l.next()
+		return tok1
+	case ch2:
+		l.next()
+		return tok2
+	}
+	return other
 }
 
 // PeekByte returns the next unscanned byte; used when parsing
@@ -425,10 +401,7 @@ func Unescape(s string) (string, error) {
 		}
 		return s[i]
 	}
-	next := func() {
-		i++
-	}
-	return parseString(0, ch, next)
+	return parseString(0, ch, func() { i++ })
 }
 
 // Parses a string ending with given quote character (not parsed). The ch
@@ -507,9 +480,7 @@ func parseString(quote byte, ch func() byte, next func()) (string, error) {
 			if !utf8.ValidRune(rune(r)) {
 				return "", errors.New("invalid Unicode character")
 			}
-			runeBytes := make([]byte, utf8.UTFMax)
-			n := utf8.EncodeRune(runeBytes, rune(r))
-			chars = append(chars, runeBytes[:n]...)
+			chars = utf8.AppendRune(chars, rune(r))
 			continue
 		case '0', '1', '2', '3', '4', '5', '6', '7':
 			// Octal byte of 1-3 octal digits
