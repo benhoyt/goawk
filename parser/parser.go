@@ -855,7 +855,9 @@ func (p *parser) primary() ast.Expr {
 		p.expect(lexer.LPAREN)
 		p.expect(lexer.RPAREN)
 		return &ast.CallExpr{Func: lexer.F_RAND}
-	case lexer.F_SRAND:
+	case lexer.F_SRAND, lexer.F_FFLUSH:
+		// Functions with an optional single argument
+		op := p.tok
 		p.next()
 		p.expect(lexer.LPAREN)
 		var args []ast.Expr
@@ -863,7 +865,7 @@ func (p *parser) primary() ast.Expr {
 			args = append(args, p.expr())
 		}
 		p.expect(lexer.RPAREN)
-		return &ast.CallExpr{Func: lexer.F_SRAND, Args: args}
+		return &ast.CallExpr{Func: op, Args: args}
 	case lexer.F_LENGTH:
 		p.next()
 		var args []ast.Expr
@@ -899,15 +901,6 @@ func (p *parser) primary() ast.Expr {
 		}
 		p.expect(lexer.RPAREN)
 		return &ast.CallExpr{Func: lexer.F_SPRINTF, Args: args}
-	case lexer.F_FFLUSH:
-		p.next()
-		p.expect(lexer.LPAREN)
-		var args []ast.Expr
-		if p.tok != lexer.RPAREN {
-			args = append(args, p.expr())
-		}
-		p.expect(lexer.RPAREN)
-		return &ast.CallExpr{Func: lexer.F_FFLUSH, Args: args}
 	case lexer.F_COS, lexer.F_SIN, lexer.F_EXP, lexer.F_LOG, lexer.F_SQRT, lexer.F_INT, lexer.F_TOLOWER, lexer.F_TOUPPER, lexer.F_SYSTEM, lexer.F_CLOSE:
 		// Simple 1-argument functions
 		op := p.tok
