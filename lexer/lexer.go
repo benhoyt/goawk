@@ -43,9 +43,7 @@ func (p Position) String() string {
 // NewLexer creates a new lexer that will tokenize the given source
 // code. See the module-level example for a working example.
 func NewLexer(src []byte) *Lexer {
-	l := &Lexer{src: src}
-	l.nextPos.Line = 1
-	l.nextPos.Column = 1
+	l := &Lexer{src: src, nextPos: Position{Line: 1, Column: 1}}
 	l.next()
 	return l
 }
@@ -105,7 +103,7 @@ func (l *Lexer) scan() (Position, Token, string) {
 	}
 
 	pos := l.pos
-	tok := ILLEGAL
+	var tok Token
 	val := ""
 
 	ch := l.ch
@@ -398,10 +396,7 @@ func Unescape(s string) (string, error) {
 		}
 		return s[i]
 	}
-	next := func() {
-		i++
-	}
-	return parseString(0, ch, next)
+	return parseString(0, ch, func() { i++ })
 }
 
 // Parses a string ending with given quote character (not parsed). The ch
