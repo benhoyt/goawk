@@ -125,11 +125,11 @@ type parser struct {
 	val     string         // string value of last token (or "")
 
 	// Parsing state
-	inAction           bool     // true if parsing an action (false in BEGIN or END)
-	funcName           string   // function name if parsing a func, else ""
-	loopDepth          int      // current loop depth (0 if not in any loops)
-	pendingGetlineLeft ast.Expr // saved expression to the left of |
-	inPrint            bool     // true if parsing a top-level print/printf argument
+	inAction       bool     // true if parsing an action (false in BEGIN or END)
+	funcName       string   // function name if parsing a func, else ""
+	loopDepth      int      // current loop depth (0 if not in any loops)
+	pendingPrimary ast.Expr // already-parsed expression for the next primary() call to return
+	inPrint        bool     // true if parsing a top-level print/printf argument
 
 	// Comma-separated "(a, b)" pseudo-expressions not yet used by print or
 	// printf, which are a syntax error if left over at the end of parsing
@@ -525,18 +525,21 @@ func (p *parser) exprInPrint(inPrint bool) ast.Expr {
 // Parse an "expr | getline [lvalue]" expression (not allowed in print):
 //
 //	cond [PIPE GETLINE [lvalue]]
+//
+// The | binds loosely on its left but the result binds tightly on its
+// right, so "cmd" | getline x + 1 means ("cmd" | getline x) + 1. To
+// handle that, the getline expression is parsed as the first operand of
+// a new cond (see https://github.com/benhoyt/goawk/pull/216).
 func (p *parser) getline() ast.Expr {
-	if p.inPrint {
-		return p.cond()
+	expr := p.cond()
+	if p.tok == lexer.PIPE && !p.inPrint {
+		p.next()
+		p.expect(lexer.GETLINE)
+		target := p.optionalLValue()
+		p.pendingPrimary = &ast.GetlineExpr{Command: expr, Target: target}
+		expr = p.cond()
 	}
-	// NOTE: getline is special, see https://github.com/benhoyt/goawk/pull/216
-	p.pendingGetlineLeft = nil
-	left := p.cond()
-	if p.tok == lexer.PIPE {
-		p.pendingGetlineLeft = left
-		return p.cond()
-	}
-	return left
+	return expr
 }
 
 // Parse an = assignment expression:
@@ -706,13 +709,10 @@ func (p *parser) postIncr() ast.Expr {
 }
 
 func (p *parser) primary() ast.Expr {
-	if p.pendingGetlineLeft != nil {
-		p.expect(lexer.PIPE)
-		p.expect(lexer.GETLINE)
-		left := p.pendingGetlineLeft
-		p.pendingGetlineLeft = nil
-		target := p.optionalLValue()
-		return &ast.GetlineExpr{Command: left, Target: target}
+	if p.pendingPrimary != nil {
+		expr := p.pendingPrimary
+		p.pendingPrimary = nil
+		return expr
 	}
 	switch p.tok {
 	case lexer.NUMBER:
